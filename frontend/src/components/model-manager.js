@@ -9,6 +9,12 @@ import {
   registryChangeForTool,
   registryChangeForTurn,
 } from "../copilot-followup.js";
+import {
+  clearCopilotChat,
+  loadCopilotChat,
+  saveCopilotChat,
+  turnsFromConversationLog,
+} from "../copilot-chat.js";
 import { installProgressLabel, installProgressPercent } from "../install-progress.js";
 import {
   defaultTaskTypesFor,
@@ -1303,6 +1309,12 @@ export class ModelManager extends LitElement {
   // _copilotConversationId() getter never resolves the method itself.
   #copilotConversationId = null;
 
+  // The signed-in user's id (GET /auth/me), namespace for the persisted
+  // conversation (#208). Null until the identity resolves — nothing is saved
+  // or restored while it is unknown, so accounts sharing a browser never see
+  // each other's chats.
+  #copilotUserId = null;
+
   static properties = {
     models: { state: true },
     hardware: { state: true },
@@ -1529,6 +1541,8 @@ export class ModelManager extends LitElement {
     try {
       const me = await api.getMe();
       this.isAdmin = me?.role === "admin";
+      this.#copilotUserId = me?.id ?? null;
+      this._restoreCopilotChat();
     } catch {
       this.isAdmin = false;
     }
@@ -2231,6 +2245,44 @@ export class ModelManager extends LitElement {
     return this.#copilotConversationId;
   }
 
+  /**
+   * Restore the saved copilot conversation for this user (#208). Hash routing
+   * destroys this component when the user leaves the Models page, so without
+   * the saved copy the chat would start empty on every visit. A missing or
+   * malformed record leaves the chat empty; an unknown user (#copilotUserId
+   * still null because getMe failed) restores nothing rather than mixing
+   * conversations across accounts.
+   */
+  _restoreCopilotChat() {
+    const saved = loadCopilotChat(window.localStorage, this.#copilotUserId);
+    if (!saved) return;
+    this.#copilotConversationId = saved.conversationId;
+    this.copilot = saved.turns;
+    this._copilotFollow = true;
+    // Proposal states in the saved copy can be stale (approved elsewhere, or
+    // expired — proposals live in memory for 1 h); converge on the server's
+    // live list once. Best-effort: the stored states stand on error.
+    void this._resyncPendingProposals();
+  }
+
+  /**
+   * Persist the live conversation after every settle point (#208): a finished
+   * turn, a proposal status update, a resumed conversation. Mid-turn state
+   * (the in-flight placeholder, the busy flags) is never saved — the server
+   * log holds the finished turn even if this client never settles it.
+   */
+  _persistCopilotChat() {
+    // A record without a conversation id could never be resumed into the
+    // same server-side conversation, so there is nothing worth saving.
+    if (!this.#copilotConversationId) return;
+    saveCopilotChat(
+      window.localStorage,
+      this.#copilotUserId,
+      this.#copilotConversationId,
+      this.copilot,
+    );
+  }
+
   async _sendCopilot() {
     const text = this.copilotInput.trim();
     if (!text || this.copilotBusy) return;
@@ -2268,6 +2320,8 @@ export class ModelManager extends LitElement {
           proposals: result.proposals ?? [],
         },
       ];
+      // Settle point (#208): the finished turn is what the saved copy holds.
+      this._persistCopilotChat();
       // A turn can change the registry without ever showing a card: under a
       // model's auto-approve flag (or an auto-approve MCP server) the tools
       // execute in-loop, so this turn's steps are the only signal the page
@@ -2277,6 +2331,9 @@ export class ModelManager extends LitElement {
     } catch (err) {
       // Drop the empty placeholder assistant turn and surface the error.
       this.copilot = [...this.copilot.slice(0, -2), { role: "user", content: text, synthetic }];
+      // Keep the typed message in the saved copy so a reload does not eat it
+      // (#208) — the user can retry it against the restored conversation.
+      this._persistCopilotChat();
       this.copilotError = err.message || "The Model Copilot request failed.";
     } finally {
       this.copilotBusy = false;
@@ -2321,6 +2378,8 @@ export class ModelManager extends LitElement {
         proposals: turn.proposals.map((p) => (p.id === proposal.id ? proposal : p)),
       };
     });
+    // A resolved proposal changes the saved copy too (#208).
+    this._persistCopilotChat();
   }
 
   _markProposalBusy(id) {
@@ -2423,6 +2482,9 @@ export class ModelManager extends LitElement {
     // A cleared conversation is a new one: the next turn mints a fresh id.
     this.#copilotConversationId = null;
     this._copilotFollow = false;
+    // "Clear" must also drop the saved copy (#208), or the next visit would
+    // restore exactly what the user cleared.
+    clearCopilotChat(window.localStorage, this.#copilotUserId);
   }
 
   // --- Saved workflows (data the copilot references by id, not context) ---
@@ -2619,6 +2681,63 @@ export class ModelManager extends LitElement {
     }
   }
 
+  /**
+   * Resume a logged conversation as the live chat (#208): map its messages
+   * back into turns and reuse the conversation id, so the next turn appends
+   * to the same server-side log instead of forking it. The History detail
+   * offers the button only for the viewer's own conversations; this method
+   * refuses a log with nothing resumable in it, and confirms before
+   * replacing a non-empty live chat.
+   */
+  _resumeCopilotConversation(detail) {
+    if (this.copilotBusy || !detail) return;
+    const turns = turnsFromConversationLog(detail.messages);
+    if (turns.length === 0) {
+      this.copilotHistoryError = "This conversation has no resumable messages.";
+      return;
+    }
+    if (this.copilot.length > 0) {
+      const ok = window.confirm(
+        `Replace the current chat with "${detail.title || "Untitled conversation"}"? ` +
+          "The current conversation stays in History.",
+      );
+      if (!ok) return;
+    }
+    this.copilotHistoryOpen = false;
+    this.copilotHistoryError = "";
+    this.#copilotConversationId = detail.id;
+    this.copilot = turns;
+    this.copilotError = "";
+    this.copilotBusyProposals = [];
+    this.copilotBusySince = {};
+    this._copilotFollow = true;
+    this._persistCopilotChat();
+    // Pending cards from the log can be stale (approved elsewhere, or
+    // expired); converge on the server's live proposal list.
+    void this._resyncPendingProposals();
+  }
+
+  /**
+   * Converge the pending proposal cards on the server's live list (#208):
+   * proposal states in a restored or resumed copy can be stale. Best-effort —
+   * on error the stored states stand, and a stale approve click still
+   * converges through the existing proposal-status sync path.
+   */
+  async _resyncPendingProposals() {
+    const hasPending = this.copilot.some(
+      (turn) =>
+        Array.isArray(turn.proposals) &&
+        turn.proposals.some((p) => p && p.status === "pending"),
+    );
+    if (!hasPending) return;
+    try {
+      const live = await api.llmListProposals();
+      for (const proposal of live) this._setProposal(proposal);
+    } catch {
+      // keep the stored states
+    }
+  }
+
   _renderCopilotHistoryMessage(msg) {
     const time = msg.created_at ? new Date(msg.created_at).toLocaleString() : "";
     if (msg.role === "event") {
@@ -2674,6 +2793,22 @@ export class ModelManager extends LitElement {
               <strong>${detail.title || "Untitled conversation"}</strong>
               <span class="chip">${detail.model ?? "unknown model"}</span>
               <span class="chip">${detail.messages.length} messages</span>
+              ${// Owner-only (#208): logged messages carry no per-message
+              // author, so appending another user's turns under this id
+              // would mix authors. Disabled while a turn is in flight —
+              // the response would land in the replaced turn list.
+              detail.user_id === this.#copilotUserId
+                ? html`
+                  <button
+                    class="btn btn-secondary btn-small"
+                    ?disabled=${this.copilotBusy}
+                    title="Continue this conversation as the live chat"
+                    @click=${() => this._resumeCopilotConversation(detail)}
+                  >
+                                        Resume conversation
+                                      </button>
+                `
+                : ""}
             </div>
             ${detail.messages.map((m) => this._renderCopilotHistoryMessage(m))}
           </div>
