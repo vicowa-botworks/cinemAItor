@@ -2,9 +2,9 @@
 
 ## What this branch shipped
 
-- PR #216 (open at push time, head 6e3c373; CI: Lint, Type Check, Frontend Tests, E2E Smoke, Docker
-  Build green; Backend Tests running; the first push's Format Check failed on this hand-off page's
-  wrapping — fixed in the follow-up docs commit).
+- PR #216 — all 7 CI checks green (Lint, Type Check, Format Check, Backend Tests, Frontend Tests,
+  E2E Smoke, Docker Build). The first push's Format Check failed on this hand-off page's wrapping;
+  fixed in the follow-up docs commit.
 - Delivered (issue #213): the job card's Move to GPU/CPU button is now offered only for `local_cli`
   jobs, keyed on the job's own payload:
   - `GET /api/v1/jobs` and `GET /api/v1/jobs/:id` carry `model_backend` — the backend of each job's
