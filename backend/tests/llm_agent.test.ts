@@ -10,7 +10,7 @@ import {
 } from "@std/assert";
 import { AppError } from "../src/errors.ts";
 import { closeDb, getDb } from "../src/db/database.ts";
-import { BENCHMARK_JOB_TYPE, createJob } from "../src/db/jobs.ts";
+import { BENCHMARK_JOB_TYPE, createJob, finishJob } from "../src/db/jobs.ts";
 import {
   registerModel as dbRegisterModel,
   setModelInstalled,
@@ -1209,6 +1209,88 @@ describe("llm agent runtime tools", () => {
       );
       assertEquals(stepsOf(hangBody)[0].status, "ok");
       assertMatch(String(stepsOf(hangBody)[0].summary), /startup healthy/);
+      await Deno.remove(binDir, { recursive: true });
+    });
+  });
+
+  it("job_errors reads a failed job's error text and its model's recent jobs", async () => {
+    await withServer(async (base) => {
+      baseUrl = base;
+      const id = await registerModel("Err Model");
+      const job = createJob(1, { job_type: "text_to_image", model_id: id });
+      finishJob(job.id, "failed", {
+        errorText: "ModuleNotFoundError: No module named 'torch'",
+      });
+      const body = await agentTurn(
+        [
+          { id: "call_err", name: "job_errors", args: { job_id: job.id } },
+          { id: "call_err_model", name: "job_errors", args: { model_id: id } },
+        ],
+        "what failed?",
+      );
+      const steps = stepsOf(body);
+      assertEquals(steps.length, 2);
+      assertEquals(steps[0].status, "ok");
+      assertEquals(steps[1].status, "ok");
+      const toolMsgs = (llm.requests[llm.requests.length - 1].messages as Array<
+        Record<string, unknown>
+      >).filter((m) => m.role === "tool");
+      assertEquals(toolMsgs.length, 2);
+      // Deep read: the job's error text + event log.
+      const deep = String(toolMsgs[0].content);
+      assertMatch(deep, /ModuleNotFoundError/);
+      assertMatch(deep, /"status":"failed"/);
+      assertMatch(deep, /"events":/);
+      // Summary read: the model's recent jobs, with the deep-read hint.
+      const summary = String(toolMsgs[1].content);
+      assertMatch(summary, new RegExp(job.id));
+      assertMatch(summary, /Summaries of the model's most recent jobs/);
+    });
+  });
+
+  it("smoke_test_results reads back a past smoke run's error tail", async () => {
+    await withServer(async (base) => {
+      baseUrl = base;
+      const binDir = Deno.makeTempDirSync({ prefix: "smoke_readback_" });
+      const failSh = join(binDir, "fail.sh");
+      await Deno.writeTextFile(
+        failSh,
+        "#!/usr/bin/env bash\necho \"ModuleNotFoundError: No module named 'torch'\" >&2\nexit 3\n",
+      );
+      await Deno.chmod(failSh, 0o755);
+      const id = await registerModel("Readback Model", {
+        backend: "local_cli",
+        default_settings: {
+          command: failSh,
+          args: ["--prompt", "{prompt}", "--output", "{output}"],
+        },
+      });
+      assertExists(setModelInstalled(id, "f".repeat(64)));
+      await setAutoApprove(id, true);
+      // First turn: the smoke test runs and fails (and is recorded).
+      const smokeBody = await agentTurn(
+        [
+          {
+            id: "call_smoke",
+            name: "run_smoke_test",
+            args: { model_id: id, timeout_seconds: 10 },
+          },
+        ],
+        "smoke test it",
+      );
+      assertMatch(String(stepsOf(smokeBody)[0].summary), /smoke test failed \(exit 3/);
+      // Second turn: read the persisted run back — no re-run, no user paste.
+      const body = await agentTurn(
+        [{ id: "call_rb", name: "smoke_test_results", args: { model_id: id } }],
+        "what did the smoke test say?",
+      );
+      assertEquals(stepsOf(body)[0].status, "ok");
+      assertMatch(String(stepsOf(body)[0].summary), /1 smoke run\(s\) read back/);
+      const toolMsg = (llm.requests[llm.requests.length - 1].messages as Array<
+        Record<string, unknown>
+      >).find((m) => m.role === "tool");
+      assertMatch(String(toolMsg?.content), /ModuleNotFoundError/);
+      assertMatch(String(toolMsg?.content), /"status":"failed"/);
       await Deno.remove(binDir, { recursive: true });
     });
   });
