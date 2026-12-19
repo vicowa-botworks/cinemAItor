@@ -2172,6 +2172,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       job_type: { type: "string" },
       model_id: { type: ["string", "null"] },
       model_version: { type: ["string", "null"] },
+      model_backend: { type: ["string", "null"] },
       prompt_version_id: { type: ["string", "null"] },
       prompt_text: { type: ["string", "null"] },
       negative_prompt: { type: ["string", "null"] },
