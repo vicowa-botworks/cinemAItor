@@ -164,6 +164,28 @@ describe("needsProposalNudge", () => {
     assertEquals(needsProposalNudge("I have proposed the next step."), true);
     assertEquals(needsProposalNudge("I've created a proposal for the venv install."), true);
     assertEquals(needsProposalNudge("The proposal is pending \u2014 you can approve it."), true);
+    assertEquals(needsProposalNudge("I've proposed creating the timeline tracks."), true);
+  });
+
+  it("detects approval asks beyond the original phrases (#212)", () => {
+    assertEquals(needsProposalNudge("Can you approve the venv install?"), true);
+    assertEquals(needsProposalNudge("The script is written and ready for approval."), true);
+    assertEquals(needsProposalNudge("Should I proceed with the dependency install?"), true);
+    assertEquals(needsProposalNudge("It's your call whether to keep the draft profile."), true);
+    assertEquals(
+      needsProposalNudge("Please confirm the runner path before I queue the render."),
+      true,
+    );
+    assertEquals(needsProposalNudge("Sign off on the render preset and I'll queue it."), true);
+    assertEquals(needsProposalNudge("Over to you \u2014 approve or reject the card above."), true);
+    assertEquals(
+      needsProposalNudge("Approve it and I'll continue with the rest of the plan."),
+      true,
+    );
+    assertEquals(needsProposalNudge("I need permission to install the dependencies."), true);
+    assertEquals(needsProposalNudge("Pending your approval, nothing else is queued."), true);
+    assertEquals(needsProposalNudge("Waiting for your sign-off on the runner script."), true);
+    assertEquals(needsProposalNudge("Okay to proceed once the benchmark finishes."), true);
   });
 
   it("does not nudge ordinary replies", () => {
@@ -172,6 +194,21 @@ describe("needsProposalNudge", () => {
     assertEquals(needsProposalNudge("There are no pending proposals."), false);
     assertEquals(
       needsProposalNudge("I did not propose anything \u2014 I need the repo ID first."),
+      false,
+    );
+    // #212 negatives: resolved past-tense approval language, error text
+    // quoting "permission", and the "look to" collision the widened list
+    // must not trip over.
+    assertEquals(
+      needsProposalNudge("The job you approved earlier finished successfully."),
+      false,
+    );
+    assertEquals(
+      needsProposalNudge("Permission denied while writing the log \u2014 the smoke test failed."),
+      false,
+    );
+    assertEquals(
+      needsProposalNudge("We look to the task defaults when a picker omits the model."),
       false,
     );
   });

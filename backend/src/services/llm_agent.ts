@@ -42,8 +42,8 @@ import { mcpCallTool, mcpCatalog, parseQualifiedToolName } from "./mcp.ts";
  * (change -> smoke test -> fix -> smoke test -> benchmark). */
 export const AGENT_MAX_TOOL_ITERATIONS = 16;
 /** Extra LLM iterations granted for the one-shot claim-verification nudge
- * (see claimsProposalReply) when a reply promises a proposal that was never
- * created. */
+ * (see claimsProposalReply / verifyApprovalClaim) when a reply asks for
+ * approval or promises a proposal that was never created. */
 export const AGENT_CLAIM_NUDGE_ITERATIONS = 3;
 /**
  * Conversation budget for agent requests: the newest 32 messages are the
@@ -1400,6 +1400,58 @@ export function claimsProposalReply(content: string): boolean {
   return CLAIM_PROPOSAL_PATTERNS.some((re) => re.test(content));
 }
 
+/**
+ * Broad lexical gate (#212) for the claim verification: a reply that mentions
+ * approval-ish language may be asking the user to approve something even when
+ * it uses none of the exact phrasings `CLAIM_PROPOSAL_PATTERNS` matches. The
+ * gate only decides WHETHER the cheap one-shot verifier call
+ * (`verifyApprovalClaim`) runs — the verifier decides what the language means,
+ * so the gate errs toward inclusion: a false positive costs one small
+ * classification call, a false negative is the dead end the issue reports.
+ * Resolved past-tense forms ("approved", "confirmed") are not gated — they
+ * describe history, not a pending approval request.
+ */
+export const APPROVAL_LANGUAGE_PATTERN =
+  /\b(?:approv(?:e|es|al|als|ing)|consent|confirm(?:s|ing|ation)?|sign[-\s]?offs?|go[-\s]ahead|okay to|ok to proceed|propos\w*|permissions?|awaiting your|pending your|over to you|your call|need you to|ready for your|ready to (?:proceed|go ahead|continue)|(?:should|can|shall|may) i (?:proceed|go ahead|continue)|want me to)\b/i;
+
+/**
+ * Second-stage claim verification (#212): decide what the approval language in
+ * a zero-proposal turn's reply means. One small classification call (no tools,
+ * temperature 0) against the configured LLM: does the reply ask the user to
+ * approve, confirm, authorize, or sign off on a specific action — or claim an
+ * approval request/proposal already exists? Any failure (LLM not configured,
+ * unreachable, unparseable answer) returns false: the nudge is a best-effort
+ * guard, and a dead end that still slips through has the frontend's
+ * auto-nudge/nudge button as the last safety net.
+ */
+export async function verifyApprovalClaim(content: string, model?: string): Promise<boolean> {
+  if (typeof content !== "string" || content.trim() === "") return false;
+  try {
+    const result = await chatLlm({
+      model,
+      temperature: 0,
+      messages: [
+        {
+          role: "system",
+          content: "You verify ONE assistant message from an AI copilot that can only act " +
+            "through approval-gated proposals. Answer with exactly one word: YES or NO. " +
+            "Answer YES when the message asks the user to approve, confirm, authorize, " +
+            "or sign off on a specific action the copilot would take, or claims that an " +
+            "approval request/proposal for it already exists or is ready. Answer NO when " +
+            "the message only mentions approval in passing (a past approval, a policy, a " +
+            "definition), asks an open question that does not request approval for a " +
+            "pending action, or reports that something finished. When unsure, answer NO.",
+        },
+        { role: "user", content: content.slice(0, 8000) },
+      ],
+    });
+    return (result.content ?? "").trim().toUpperCase().startsWith("YES");
+  } catch (err) {
+    console.warn("[llm_agent] approval-claim verification failed; skipping nudge:", err);
+    return false;
+  }
+}
+
 export async function runAgent(opts: AgentRunOptions): Promise<AgentRunResult> {
   const history = validateAgentHistory(opts.history);
   if (opts.conversationId) {
@@ -1545,22 +1597,33 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRunResult> {
 
     lastHadToolCalls = result.toolCalls.length > 0;
     if (!lastHadToolCalls) {
-      // Claim-verification guard: the reply asserts that a proposal was
-      // created, but the turn produced none — the "I've proposed running a
-      // smoke test" dead end where the user has nothing to approve. Send the
-      // copilot back ONCE with an explicit instruction to make the tool call
-      // for real (the frontend nudge button remains as the fallback).
-      if (!claimNudged && created.length === 0 && claimsProposalReply(result.content ?? "")) {
-        claimNudged = true;
-        budget += AGENT_CLAIM_NUDGE_ITERATIONS;
-        messages.push({
-          role: "user",
-          content:
-            "You said you proposed something, but no proposal was created this turn — there is nothing for me to approve. " +
-            "Call the matching mutating tool now so the approval request actually exists. " +
-            "If you cannot create it, say exactly what is missing.",
-        });
-        continue;
+      // Claim-verification guard (#212): the reply asks the user to approve
+      // something — or claims a proposal was created — but the turn produced
+      // no proposals: the dead end where the user has nothing to approve and
+      // no approval card to click. Two detection stages: the cheap lexical
+      // claim patterns first; when the reply merely MENTIONS approval
+      // language, one small classification call (verifyApprovalClaim) decides
+      // whether it is a real approval request. Send the copilot back ONCE
+      // with an explicit instruction to make the tool call for real (the
+      // frontend auto-nudge remains as the fallback).
+      const content = result.content ?? "";
+      if (!claimNudged && created.length === 0 && content !== "") {
+        const verified = claimsProposalReply(content) ||
+          (APPROVAL_LANGUAGE_PATTERN.test(content)
+            ? await verifyApprovalClaim(content, opts.model)
+            : false);
+        if (verified) {
+          claimNudged = true;
+          budget += AGENT_CLAIM_NUDGE_ITERATIONS;
+          messages.push({
+            role: "user",
+            content:
+              "You asked the user to approve something, but no proposal was created this turn — there is nothing for me to approve. " +
+              "Call the matching mutating tool now so the approval request actually exists. " +
+              "If you cannot create it, say exactly what is missing.",
+          });
+          continue;
+        }
       }
       break;
     }
