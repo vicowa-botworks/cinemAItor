@@ -9,6 +9,7 @@ import {
   registryChangeForTool,
   registryChangeForTurn,
 } from "../copilot-followup.js";
+import { clearCopilotChat, loadCopilotChat, saveCopilotChat } from "../copilot-chat.js";
 import { installProgressLabel, installProgressPercent } from "../install-progress.js";
 import {
   defaultTaskTypesFor,
@@ -1303,6 +1304,12 @@ export class ModelManager extends LitElement {
   // _copilotConversationId() getter never resolves the method itself.
   #copilotConversationId = null;
 
+  // The signed-in user's id (GET /auth/me), namespace for the persisted
+  // conversation (#208). Null until the identity resolves — nothing is saved
+  // or restored while it is unknown, so accounts sharing a browser never see
+  // each other's chats.
+  #copilotUserId = null;
+
   static properties = {
     models: { state: true },
     hardware: { state: true },
@@ -1529,6 +1536,8 @@ export class ModelManager extends LitElement {
     try {
       const me = await api.getMe();
       this.isAdmin = me?.role === "admin";
+      this.#copilotUserId = me?.id ?? null;
+      this._restoreCopilotChat();
     } catch {
       this.isAdmin = false;
     }
@@ -2231,6 +2240,40 @@ export class ModelManager extends LitElement {
     return this.#copilotConversationId;
   }
 
+  /**
+   * Restore the saved copilot conversation for this user (#208). Hash routing
+   * destroys this component when the user leaves the Models page, so without
+   * the saved copy the chat would start empty on every visit. A missing or
+   * malformed record leaves the chat empty; an unknown user (#copilotUserId
+   * still null because getMe failed) restores nothing rather than mixing
+   * conversations across accounts.
+   */
+  _restoreCopilotChat() {
+    const saved = loadCopilotChat(window.localStorage, this.#copilotUserId);
+    if (!saved) return;
+    this.#copilotConversationId = saved.conversationId;
+    this.copilot = saved.turns;
+    this._copilotFollow = true;
+  }
+
+  /**
+   * Persist the live conversation after every settle point (#208): a finished
+   * turn, a proposal status update, a resumed conversation. Mid-turn state
+   * (the in-flight placeholder, the busy flags) is never saved — the server
+   * log holds the finished turn even if this client never settles it.
+   */
+  _persistCopilotChat() {
+    // A record without a conversation id could never be resumed into the
+    // same server-side conversation, so there is nothing worth saving.
+    if (!this.#copilotConversationId) return;
+    saveCopilotChat(
+      window.localStorage,
+      this.#copilotUserId,
+      this.#copilotConversationId,
+      this.copilot,
+    );
+  }
+
   async _sendCopilot() {
     const text = this.copilotInput.trim();
     if (!text || this.copilotBusy) return;
@@ -2268,6 +2311,8 @@ export class ModelManager extends LitElement {
           proposals: result.proposals ?? [],
         },
       ];
+      // Settle point (#208): the finished turn is what the saved copy holds.
+      this._persistCopilotChat();
       // A turn can change the registry without ever showing a card: under a
       // model's auto-approve flag (or an auto-approve MCP server) the tools
       // execute in-loop, so this turn's steps are the only signal the page
@@ -2277,6 +2322,9 @@ export class ModelManager extends LitElement {
     } catch (err) {
       // Drop the empty placeholder assistant turn and surface the error.
       this.copilot = [...this.copilot.slice(0, -2), { role: "user", content: text, synthetic }];
+      // Keep the typed message in the saved copy so a reload does not eat it
+      // (#208) — the user can retry it against the restored conversation.
+      this._persistCopilotChat();
       this.copilotError = err.message || "The Model Copilot request failed.";
     } finally {
       this.copilotBusy = false;
@@ -2321,6 +2369,8 @@ export class ModelManager extends LitElement {
         proposals: turn.proposals.map((p) => (p.id === proposal.id ? proposal : p)),
       };
     });
+    // A resolved proposal changes the saved copy too (#208).
+    this._persistCopilotChat();
   }
 
   _markProposalBusy(id) {
@@ -2423,6 +2473,9 @@ export class ModelManager extends LitElement {
     // A cleared conversation is a new one: the next turn mints a fresh id.
     this.#copilotConversationId = null;
     this._copilotFollow = false;
+    // "Clear" must also drop the saved copy (#208), or the next visit would
+    // restore exactly what the user cleared.
+    clearCopilotChat(window.localStorage, this.#copilotUserId);
   }
 
   // --- Saved workflows (data the copilot references by id, not context) ---
