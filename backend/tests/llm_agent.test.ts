@@ -1525,6 +1525,12 @@ describe("copilot system prompt", () => {
     assertMatch(prompt, /continue the plan and propose the next steps/);
     assertMatch(prompt, /Do not re-propose a pending step with identical arguments/);
     assertMatch(prompt, /propose the CORRECTED version as a new proposal/);
+    // #212: the proposal card IS the approval request — name the failure
+    // mode and the phrases that signal it, so the model catches itself
+    // before ending a turn with nothing to click.
+    assertMatch(prompt, /The proposal card IS the approval request/);
+    assertMatch(prompt, /there is no separate 'ask for approval' step/);
+    assertMatch(prompt, /leaves the user nothing to click/);
   });
 
   it("lists the caller's pending proposals live", async () => {

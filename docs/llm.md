@@ -486,7 +486,10 @@ and paste the error (issue #211).
 
 **No approval without a proposal.** The system prompt forbids the dead end where the copilot ends a
 turn asking the user to approve something it never proposed: "If you ask the user to approve
-something, you must have called the matching mutating tool in this same turn." As a UI-level
+something, you must have called the matching mutating tool in this same turn." #212 strengthens the
+rule with the positive framing — "The proposal card IS the approval request — there is no separate
+'ask for approval' step" — and names the phrases that betray the dead end ("please approve", "ready
+for your approval", "should I proceed") without a tool call in the same turn. As a UI-level
 backstop, an assistant reply that asks for approval but created zero proposals shows a
 `Request the proposal` nudge button, which sends a synthetic follow-up pointing out the gap and
 demanding the tool call; the in-loop claim verification above catches most such replies before they
