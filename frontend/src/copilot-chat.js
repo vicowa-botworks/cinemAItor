@@ -91,3 +91,39 @@ export function clearCopilotChat(storage, userId) {
     // ignore
   }
 }
+
+/**
+ * Map a logged conversation's messages (GET /api/v1/llm/conversations/:id)
+ * back into live chat turns, so a past conversation can be resumed as the
+ * live one (#208). `user` and `assistant` rows become turns; `event` rows
+ * (approve/reject notices) are dropped — proposal cards carry their own
+ * status and are re-synced against the live proposal list after a resume.
+ * Rows without string content, or of another role, are skipped.
+ *
+ * @param {Array<object>} messages the conversation's logged messages
+ * @returns {Array<object>} turns shaped like the live chat's
+ */
+export function turnsFromConversationLog(messages) {
+  if (!Array.isArray(messages)) return [];
+  const turns = [];
+  for (const message of messages) {
+    if (!message || typeof message !== "object") continue;
+    if (message.role !== "user" && message.role !== "assistant") continue;
+    if (typeof message.content !== "string") continue;
+    if (message.role === "user") {
+      turns.push({
+        role: "user",
+        content: message.content,
+        synthetic: message.synthetic === true,
+      });
+    } else {
+      turns.push({
+        role: "assistant",
+        content: message.content,
+        steps: Array.isArray(message.steps) ? message.steps : [],
+        proposals: Array.isArray(message.proposals) ? message.proposals : [],
+      });
+    }
+  }
+  return turns;
+}

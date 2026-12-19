@@ -580,8 +580,10 @@ server.ts (entry point)
    │   │   tables (db/llm_conversations.ts, migration 0025) — user/assistant rows with
    │   │   tool-step + proposal JSON, plus an event row per approve/reject; GET/DELETE
    │   │   /api/v1/llm/conversations[/:id] are ownership-gated (admins see all); the UI's
-   │   │   History view in the copilot panel browses + deletes logs (improvement record,
-   │   │   never fed back to the LLM).
+   │   │   History view in the copilot panel browses + deletes logs and can resume the
+   │   │   viewer's own conversation as the live chat (the live chat itself persists to
+   │   │   localStorage per user across navigation); logs are never fed back to the LLM
+   │   │   automatically.
    │   │   Local-cli runtime setup tools:
   │   │   model_files (read-only listing), write_model_file (runner scripts into the
   │   │   model dir), install_model_deps (.venv + pip install, returns the venv

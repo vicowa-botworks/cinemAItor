@@ -5,6 +5,7 @@ import {
   clearCopilotChat,
   loadCopilotChat,
   saveCopilotChat,
+  turnsFromConversationLog,
 } from "../src/copilot-chat.js";
 
 /** Minimal in-memory Storage double. */
@@ -169,5 +170,62 @@ describe("clearCopilotChat", () => {
   it("is a no-op for an unknown user and never throws", () => {
     clearCopilotChat(memoryStorage(), null);
     clearCopilotChat(throwingStorage(), 7);
+  });
+});
+
+describe("turnsFromConversationLog", () => {
+  it("maps user and assistant rows to live turns in order", () => {
+    const steps = [{ tool: "list_models", status: "ok", summary: "2 models" }];
+    const proposals = [{ id: "p1", tool: "install_model", status: "pending" }];
+    const turns = turnsFromConversationLog([
+      { role: "user", content: "Which models are installed?", synthetic: false },
+      { role: "assistant", content: "Two are.", steps, proposals },
+      { role: "user", content: "Install the second", synthetic: true },
+    ]);
+    assertEquals(turns, [
+      { role: "user", content: "Which models are installed?", synthetic: false },
+      { role: "assistant", content: "Two are.", steps, proposals },
+      { role: "user", content: "Install the second", synthetic: true },
+    ]);
+  });
+
+  it("drops event rows, non-object rows and rows without string content", () => {
+    const turns = turnsFromConversationLog([
+      null,
+      "a string row",
+      { role: "event", name: "approve", summary: "approved" },
+      { role: "user" },
+      { role: "assistant", content: 42 },
+      { role: "assistant", content: "kept" },
+    ]);
+    assertEquals(turns, [
+      { role: "assistant", content: "kept", steps: [], proposals: [] },
+    ]);
+  });
+
+  it("defaults missing steps/proposals to empty arrays", () => {
+    const turns = turnsFromConversationLog([
+      { role: "assistant", content: "hello" },
+    ]);
+    assertEquals(turns, [
+      { role: "assistant", content: "hello", steps: [], proposals: [] },
+    ]);
+  });
+
+  it("returns [] for a non-array", () => {
+    assertEquals(turnsFromConversationLog(undefined), []);
+    assertEquals(turnsFromConversationLog(null), []);
+    assertEquals(turnsFromConversationLog("nope"), []);
+  });
+
+  it("round-trips through the live turn shape", () => {
+    // the mapped turns must survive saveCopilotChat/loadCopilotChat unchanged
+    const storage = memoryStorage();
+    const turns = turnsFromConversationLog([
+      { role: "user", content: "hi", synthetic: false },
+      { role: "assistant", content: "hey", steps: [], proposals: [] },
+    ]);
+    saveCopilotChat(storage, 7, "conv-9", turns);
+    assertEquals(loadCopilotChat(storage, 7).turns, turns);
   });
 });

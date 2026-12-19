@@ -53,3 +53,51 @@ load.
 
 Checkpoint: f560b87 (`chore(checkpoint): pre-D-0001 copilot conversation
 persistence design`).
+
+## D-0002 — Make the History view resumable: "Resume conversation" replays a logged conversation as the live chat
+
+**Question.** Issue #208 (second half): "there is also no way of recovering a previous
+conversation." The backend already logs every turn (`llm_conversations`/`llm_messages`;
+`GET /api/v1/llm/conversations[/:id]`) and the History view opens any conversation — but read-only
+(docs/llm.md: "Logs are never sent back to the LLM"). How should a past conversation be recoverable
+as a continuing one?
+
+**Options considered.**
+
+1. "Resume conversation" in the History detail view: map the logged messages back into live turns
+   (`user`/`assistant` rows; `event` rows dropped — the proposal cards carry their own status),
+   reuse the conversation id so the next turn appends to the same server-side log, close the History
+   view.
+2. Auto-resume the newest conversation on load — rejected under D-0001: contradicts "Clear
+   conversation" (the server log would resurrect a cleared chat) and needs a "which conversation"
+   rule that is wrong for admins.
+3. Export/import of logs — heavier, no existing endpoint support, and it does not make the
+   conversation continuable in place.
+
+**Chose.** Option 1.
+
+**Why the tie-break selected it.** (6) It reuses the existing endpoints and the existing re-sync
+path (`GET /llm/proposals` + `_setProposal`, already used to converge a dropped long-running
+approval), so no backend change and no new data shape; (4) one button plus one pure mapping function
+(`turnsFromConversationLog` in `frontend/src/copilot-chat.js`, unit-tested); (3) it refuses when the
+log carries no resumable messages and confirms before replacing a non-empty live chat; (5)
+`git revert`-able.
+
+**Detail.**
+
+- Owner-only: the button renders only when `detail.user_id` equals the viewer's id from
+  `GET /auth/me`. `llm_messages` rows carry no per-message author (the conversation's `user_id` is
+  its owner), so appending another user's turns under this id would mix authors in the log. Admins
+  browsing others' logs keep the existing read-only + delete behaviour.
+- The button is disabled while a turn is in flight — the in-flight response would otherwise land in
+  the replaced turn list.
+- Restoring or resuming re-syncs pending proposal cards once against the live proposal list:
+  proposals live in server memory for 1 h, so stored states can be stale (approved elsewhere, or
+  expired). Best-effort — on error the stored states stand, and a stale approve click still
+  converges through the existing `_syncProposalError` path.
+- Doc contract change: docs/llm.md's "Logs are never sent back to the LLM" becomes "not
+  automatically — the only path back into a conversation is the user's explicit action", and the
+  ARCHITECTURE.md History-view line is updated to match.
+
+Checkpoint: a6d251a (`chore(checkpoint): pre-D-0002 copilot history resume
+design`).

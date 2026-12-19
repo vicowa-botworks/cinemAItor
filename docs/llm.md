@@ -499,5 +499,19 @@ transcript (user / assistant / event rows with timestamps), and offers per-conve
 `GET /api/v1/llm/proposals` includes `conversation_id` on each proposal so the UI can correlate
 cards with the log.
 
-Logs are never sent back to the LLM — the agent's `history` is still whatever the client sends, so
-the log is a pure audit/improvement record, not a memory the model reads.
+The live chat also persists across navigation: a working copy of the conversation lives in
+localStorage per user (`cinemaitor:copilot:chat:<userId>`, see `frontend/src/copilot-chat.js`),
+keyed from `GET /auth/me`, and is restored when the Models page recreates the component — a tab
+switch or a reload no longer loses the conversation. "Clear conversation" drops the record, and a
+malformed or unwritable record degrades to an empty chat.
+
+The History view can **resume** a conversation: "Resume conversation" maps the logged messages back
+into live turns and reuses the conversation id, so the next turn appends to the same server-side log
+instead of forking it. The button is offered only for the viewer's own conversations — logged
+messages carry no per-message author, so appending another user's turns under this id would mix
+authors. Resumed (or restored) pending proposal cards are re-synced once against the live proposal
+list, since saved states can be stale.
+
+Logs are never sent back to the LLM _automatically_ — the agent's `history` is still whatever the
+client sends, so the log remains a pure audit/improvement record; the only path back into a
+conversation is the user's explicit action.

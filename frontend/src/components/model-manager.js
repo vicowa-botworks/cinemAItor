@@ -9,7 +9,12 @@ import {
   registryChangeForTool,
   registryChangeForTurn,
 } from "../copilot-followup.js";
-import { clearCopilotChat, loadCopilotChat, saveCopilotChat } from "../copilot-chat.js";
+import {
+  clearCopilotChat,
+  loadCopilotChat,
+  saveCopilotChat,
+  turnsFromConversationLog,
+} from "../copilot-chat.js";
 import { installProgressLabel, installProgressPercent } from "../install-progress.js";
 import {
   defaultTaskTypesFor,
@@ -2254,6 +2259,10 @@ export class ModelManager extends LitElement {
     this.#copilotConversationId = saved.conversationId;
     this.copilot = saved.turns;
     this._copilotFollow = true;
+    // Proposal states in the saved copy can be stale (approved elsewhere, or
+    // expired — proposals live in memory for 1 h); converge on the server's
+    // live list once. Best-effort: the stored states stand on error.
+    void this._resyncPendingProposals();
   }
 
   /**
@@ -2672,6 +2681,63 @@ export class ModelManager extends LitElement {
     }
   }
 
+  /**
+   * Resume a logged conversation as the live chat (#208): map its messages
+   * back into turns and reuse the conversation id, so the next turn appends
+   * to the same server-side log instead of forking it. The History detail
+   * offers the button only for the viewer's own conversations; this method
+   * refuses a log with nothing resumable in it, and confirms before
+   * replacing a non-empty live chat.
+   */
+  _resumeCopilotConversation(detail) {
+    if (this.copilotBusy || !detail) return;
+    const turns = turnsFromConversationLog(detail.messages);
+    if (turns.length === 0) {
+      this.copilotHistoryError = "This conversation has no resumable messages.";
+      return;
+    }
+    if (this.copilot.length > 0) {
+      const ok = window.confirm(
+        `Replace the current chat with "${detail.title || "Untitled conversation"}"? ` +
+          "The current conversation stays in History.",
+      );
+      if (!ok) return;
+    }
+    this.copilotHistoryOpen = false;
+    this.copilotHistoryError = "";
+    this.#copilotConversationId = detail.id;
+    this.copilot = turns;
+    this.copilotError = "";
+    this.copilotBusyProposals = [];
+    this.copilotBusySince = {};
+    this._copilotFollow = true;
+    this._persistCopilotChat();
+    // Pending cards from the log can be stale (approved elsewhere, or
+    // expired); converge on the server's live proposal list.
+    void this._resyncPendingProposals();
+  }
+
+  /**
+   * Converge the pending proposal cards on the server's live list (#208):
+   * proposal states in a restored or resumed copy can be stale. Best-effort —
+   * on error the stored states stand, and a stale approve click still
+   * converges through the existing proposal-status sync path.
+   */
+  async _resyncPendingProposals() {
+    const hasPending = this.copilot.some(
+      (turn) =>
+        Array.isArray(turn.proposals) &&
+        turn.proposals.some((p) => p && p.status === "pending"),
+    );
+    if (!hasPending) return;
+    try {
+      const live = await api.llmListProposals();
+      for (const proposal of live) this._setProposal(proposal);
+    } catch {
+      // keep the stored states
+    }
+  }
+
   _renderCopilotHistoryMessage(msg) {
     const time = msg.created_at ? new Date(msg.created_at).toLocaleString() : "";
     if (msg.role === "event") {
@@ -2727,6 +2793,22 @@ export class ModelManager extends LitElement {
               <strong>${detail.title || "Untitled conversation"}</strong>
               <span class="chip">${detail.model ?? "unknown model"}</span>
               <span class="chip">${detail.messages.length} messages</span>
+              ${// Owner-only (#208): logged messages carry no per-message
+              // author, so appending another user's turns under this id
+              // would mix authors. Disabled while a turn is in flight —
+              // the response would land in the replaced turn list.
+              detail.user_id === this.#copilotUserId
+                ? html`
+                  <button
+                    class="btn btn-secondary btn-small"
+                    ?disabled=${this.copilotBusy}
+                    title="Continue this conversation as the live chat"
+                    @click=${() => this._resumeCopilotConversation(detail)}
+                  >
+                                        Resume conversation
+                                      </button>
+                `
+                : ""}
             </div>
             ${detail.messages.map((m) => this._renderCopilotHistoryMessage(m))}
           </div>
