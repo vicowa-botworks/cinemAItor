@@ -2,6 +2,8 @@
 
 ## What this branch shipped
 
+- PR #214 (open at push time, head e7afd09; CI checks queued — Lint, Type Check, Format,
+  Backend/Frontend Tests, E2E Smoke, Docker Build).
 - Delivered (issue #211): the Model Copilot can now read a runner's error output from ANY attempt,
   instead of asking the user to run runner.py and paste it:
   - `job_errors` read-only tool — `job_id` deep read (error_text + event log of any failed queued
