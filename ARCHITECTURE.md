@@ -560,6 +560,9 @@ server.ts (entry point)
     │   │   run_smoke_test (local_cli command once, bounded 60–180 s, returns exit code +
     │   │   stderr tail — services/model_smoke.ts), run_benchmark (enqueues the async
     │   │   deterministic benchmark job), benchmark_results (read its rows + job status),
+    │   │   job_errors (read a failed job's error text + event log by job_id, or its model's
+    │   │   recent jobs by model_id — readback for queued-run runner errors), smoke_test_results
+    │   │   (read back the persisted smoke_test_runs log — migration 0033),
     │   │   add_mcp_server (registers a new MCP tool server — the copilot's way to "install"
     │   │   a server installed purely by registration; same createMcpServer path as the REST
     │   │   route, docs/mcp.md)
