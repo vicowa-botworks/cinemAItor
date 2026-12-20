@@ -160,6 +160,12 @@ export async function executeBenchmarkJob(job: GenerationJob): Promise<void> {
             Math.round(((i + progress / 100) / tasks.length) * 100),
           );
         },
+        // Runner status lines (RUNNER_STATUS on the CLI's stdout) belong on
+        // the job card here too — without this hook the benchmark silently
+        // drops the runner's device/progress reporting.
+        onLog(message: string): void {
+          addJobEvent(jobId, "runner.log", message);
+        },
         isCancelled: hooks.isCancelled,
       },
     );

@@ -467,6 +467,23 @@ function formatRunnerStatus(raw: string): string | null {
   return parts.length > 0 ? parts.join(", ") : null;
 }
 
+/** The numeric `progress` (clamped to 0–100) of a RUNNER_STATUS payload, or
+ * null when absent/non-numeric. Runners talking to a progress-reporting
+ * backend (e.g. the LiteLLM video API) surface generation progress this way;
+ * the job runner drives the job's progress bar from it. */
+function runnerStatusProgress(raw: string): number | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
+  const value = (data as Record<string, unknown>).progress;
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  return Math.min(Math.max(value, 0), 100);
+}
+
 async function runCli(
   command: string,
   args: string[],
@@ -478,7 +495,16 @@ async function runCli(
   try {
     child = new Deno.Command(command, {
       args,
-      env: extraEnv ? { ...Deno.env.toObject(), ...extraEnv } : undefined,
+      // RUNNER_TIMEOUT_SECONDS is the adapter's own kill deadline for this
+      // run: injected last (it is enforcement, not a preference) so a runner
+      // can finish its internal work — polling a remote job, downloading the
+      // result — inside the time the app actually allows, instead of giving
+      // up earlier on a private cap or being killed mid-download.
+      env: {
+        ...Deno.env.toObject(),
+        ...(extraEnv ?? {}),
+        RUNNER_TIMEOUT_SECONDS: String(timeoutSeconds),
+      },
       stdout: "piped",
       stderr: "piped",
     }).spawn();
@@ -507,8 +533,15 @@ async function runCli(
   let lineCarry = "";
   const handleLine = (line: string): void => {
     if (line.startsWith(RUNNER_STATUS_PREFIX)) {
-      const formatted = formatRunnerStatus(line.slice(RUNNER_STATUS_PREFIX.length).trim());
+      const raw = line.slice(RUNNER_STATUS_PREFIX.length).trim();
+      const formatted = formatRunnerStatus(raw);
       if (formatted && hooks.onLog) hooks.onLog(formatted);
+      // A numeric `progress` key also drives the job's progress bar, so a
+      // runner polling a remote backend can move the bar while it waits.
+      const progress = runnerStatusProgress(raw);
+      if (progress !== null && hooks.onProgress) {
+        hooks.onProgress(progress, formatted);
+      }
     }
   };
   const readStdout = (async (): Promise<void> => {

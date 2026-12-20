@@ -57,7 +57,15 @@ except for image-input tasks.
   stdout (e.g. the device a long generation runs on:
   `RUNNER_STATUS {"device":"cuda","free_vram_gib":95.1}`). Each line is forwarded live as a
   `runner.log` job event formatted as `key=value, ...`, so the job card reports runtime state while
-  the CLI is still running.
+  the CLI is still running. A numeric `progress` key (e.g.
+  `RUNNER_STATUS {"status":"in_progress","progress":42}`) additionally drives the job's progress bar
+  (clamped 0–100), so a runner polling a backend that reports generation progress (e.g. the LiteLLM
+  video API) can move the bar while it waits.
+- **Timeout env for local_cli**: the adapter injects `RUNNER_TIMEOUT_SECONDS` — the model's
+  `timeout_seconds`, the deadline on which it SIGKILLs the child — into the runner's env, so a
+  runner's internal deadlines (poll loops, download timeouts) can finish inside the time the app
+  actually allows instead of giving up earlier on a private cap. It is always injected (it is
+  enforcement, not a preference: a stale override would misreport the kill deadline).
 - **Device env for local_cli**: the adapter injects `RUNNER_DEVICE` (`cpu`/`cuda`) when the job
   settings carry a user-chosen device (from the pre-generation VRAM check) and
   `RUNNER_MIN_FREE_VRAM_MB` when the model declares a `vram_requirement_mb` — so a runner's auto
