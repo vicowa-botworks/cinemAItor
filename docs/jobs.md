@@ -7,7 +7,10 @@ leases, and model runtimes behind a common adapter interface.
 
 - **Job** (`generation_jobs`): one generation request. Carries job type, model, prompt, seed,
   settings (JSON), input asset versions, reference roles, status, progress, error, and the ids of
-  what it produced.
+  what it produced. The read paths (`GET /api/v1/jobs`, `GET /api/v1/jobs/:id`) additionally report
+  `model_backend` — the backend of the job's own model, joined from the model registry (`null` for
+  model-less jobs and for jobs whose model no longer exists); the job card gates its device-shift
+  button on it, so a stale client-side model cache can never re-offer the option.
 - **Job event** (`job_events`): append-only log per job (`created`, `claimed`, `started`,
   `progress`, `runner.log`, `candidate.created`, `succeeded`, `failed`, `cancelled`, `retried`,
   `recovered`).
@@ -65,7 +68,9 @@ except for image-input tasks.
   to `cancelling` and awaited so the runner settles them), then the job is re-queued with
   `settings.device` set to the new device — so a CPU generation that is taking hours can be moved to
   the GPU the moment it frees up, mid-run. Only `local_cli` jobs are shiftable (comfyui/mock ignore
-  the device); a job already `cancelling` is refused. All other settings, inputs, and prompt are
+  the device); a job already `cancelling` is refused. The job card offers the shift button only for
+  `local_cli` jobs, gated on the job's own `model_backend` — remote-API jobs (hosted ComfyUI,
+  `local_http`) and model-less jobs never see it. All other settings, inputs, and prompt are
   preserved verbatim.
 - **Seeds are strings**: the `{seed}` placeholder is rendered verbatim — benchmark jobs pass
   `bench-<model-id>` and per-candidate seeds derive as `<seed>:<index>` for non-numeric seeds.

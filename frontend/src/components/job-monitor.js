@@ -600,7 +600,7 @@ export class JobMonitor extends LitElement {
                 </button>
               `
               : null}
-            ${this.modelBackends.get(job.model_id) === "local_cli" &&
+            ${job.model_backend === "local_cli" &&
                 job.status !== "cancelling"
               ? html`
                 <button
@@ -722,7 +722,6 @@ export class JobMonitor extends LitElement {
       ]);
       this.projects = projects;
       this.modelNames = new Map(models.map((m) => [m.id, m.name]));
-      this.modelBackends = new Map(models.map((m) => [m.id, m.backend]));
     } catch {
       // Reference data is best-effort; the job list is the critical path.
     }
@@ -795,6 +794,9 @@ export class JobMonitor extends LitElement {
     }
   }
 
+  // Only local_cli jobs are shiftable — the card gates the button on the job's
+  // own `model_backend` (the server joins the model registry per job, so a
+  // stale client-side cache can't re-offer it); the endpoint enforces the same.
   async _shiftDevice(id, device) {
     const label = device === "cuda" ? "GPU" : "CPU";
     const msg = device === "cuda"

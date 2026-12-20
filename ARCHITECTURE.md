@@ -189,7 +189,9 @@ app-root (main router)
  ├── job-monitor (queue monitor: auto-refresh polling + live `/ws/v1/jobs` WebSocket
 │   │            updates (see `job-events.js`), status/type/project filters, progress bars,
  │   │            per-job detail + event log, cancel/retry + cpu↔cuda device
- │   │            shift (re-queues a local_cli job on the other device, mid-run))
+ │   │            shift (re-queues a local_cli job on the other device, mid-run; the
+ │   │            button is offered only for local_cli jobs — gated on the job's own
+ │   │            model_backend, so remote-API jobs never see it))
 ├── job-events (shared WebSocket client: one socket multiplexed across consumers, token
 │   │           handshake auth, reconnect with backoff, polling kept as fallback)
 ├── script-list (versioned Fountain-lite screenplays per project: create + project filter,
@@ -419,7 +421,10 @@ server.ts (entry point)
   ├── Job routes (/api/v1/jobs/*, auth middleware)
   │   ├── Queue + events, cancel/retry + device shift (POST /:id/device moves a
   │   │   local_cli job cpu↔cuda: cancels an in-flight run, re-queues on the new
-  │   │   device, all other settings intact); in-process runner with leases + recovery
+  │   │   device, all other settings intact); list/detail jobs carry `model_backend`
+  │   │   (the registry joined per job; null for model-less jobs and deleted models)
+  │   │   so the UI offers the shift only for local_cli jobs; in-process runner with
+  │   │   leases + recovery
    │   ├── Adapters (services/adapters.ts): mock (deterministic), local_cli (user command per
      │   │   candidate, {prompt}/{seed}/{input:<i>}/{width}/{height}/{output} placeholders), comfyui (workflow graph
      │   │   → /upload/image + /prompt + /history poll + /view; {{input:<i>}} reference slots typed by the
