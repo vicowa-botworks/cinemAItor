@@ -31,6 +31,12 @@ export interface GenerationJob {
   job_type: string;
   model_id: string | null;
   model_version: string | null;
+  /** The job's model backend ("mock" | "local_cli" | "comfyui" | "local_http");
+   * null for model-less jobs and for jobs whose model no longer exists. Filled
+   * by the read paths (getJob/listJobs), which join the models table — the
+   * device-shift affordance gates on it, so it must never come from a client-
+   * side cache that can go stale. */
+  model_backend: string | null;
   prompt_version_id: string | null;
   prompt_text: string | null;
   negative_prompt: string | null;
@@ -117,6 +123,7 @@ export function rowToJob(row: Record<string, unknown>): GenerationJob {
     job_type: row.job_type as string,
     model_id: asNullableString(row.model_id),
     model_version: asNullableString(row.model_version),
+    model_backend: asNullableString(row.model_backend),
     prompt_version_id: asNullableString(row.prompt_version_id),
     prompt_text: asNullableString(row.prompt_text),
     negative_prompt: asNullableString(row.negative_prompt),
@@ -147,8 +154,12 @@ export function rowToJob(row: Record<string, unknown>): GenerationJob {
 
 export function getJob(id: string): GenerationJob | undefined {
   const db = getDb();
-  const row = db.prepare("SELECT * FROM generation_jobs WHERE id = ?")
-    .get(id) as Record<string, unknown> | undefined;
+  const row = db.prepare(
+    `SELECT j.*, m.backend AS model_backend
+       FROM generation_jobs j
+       LEFT JOIN models m ON m.id = j.model_id
+      WHERE j.id = ?`,
+  ).get(id) as Record<string, unknown> | undefined;
   return row ? rowToJob(row) : undefined;
 }
 
@@ -157,27 +168,30 @@ export function listJobs(filter: ListJobsFilter = {}): GenerationJob[] {
   const clauses: string[] = [];
   const params: unknown[] = [];
   if (filter.status) {
-    clauses.push("status = ?");
+    clauses.push("j.status = ?");
     params.push(filter.status);
   }
   if (filter.project_id) {
-    clauses.push("project_id = ?");
+    clauses.push("j.project_id = ?");
     params.push(filter.project_id);
   }
   if (filter.model_id) {
-    clauses.push("model_id = ?");
+    clauses.push("j.model_id = ?");
     params.push(filter.model_id);
   }
   if (filter.job_type) {
-    clauses.push("job_type = ?");
+    clauses.push("j.job_type = ?");
     params.push(filter.job_type);
   }
   const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
   const limit = Math.min(Math.max(filter.limit ?? 50, 1), 200);
   const rows = (
     db.prepare(
-      `SELECT * FROM generation_jobs ${where}
-       ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      `SELECT j.*, m.backend AS model_backend
+         FROM generation_jobs j
+         LEFT JOIN models m ON m.id = j.model_id
+         ${where}
+        ORDER BY j.created_at DESC, j.rowid DESC LIMIT ?`,
     ).all as (...values: unknown[]) => unknown[]
   )(...params, limit) as Record<string, unknown>[];
   return rows.map(rowToJob);

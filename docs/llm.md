@@ -263,13 +263,24 @@ does not create a new one — it returns the existing proposal with a `duplicate
 `<tool>` proposal is already pending") so the model stops re-proposing it. Once the first proposal
 is approved or rejected, new proposals for the same step are allowed again.
 
-**Claim verification.** A reply that _claims_ a proposal was created ("I've proposed running…")
-while the turn produced no proposals is the classic dead end — the user has nothing to approve. The
-loop detects this phrasing and, if no proposal was created, sends the copilot back **once** with a
-verification nudge ("no proposal was created this turn — call the matching mutating tool now"). The
-nudge fires at most once per turn; if the copilot honestly reports it cannot create the proposal,
-the turn ends with that explanation. The frontend shows a matching "Ask for the proposal" nudge
-button on such replies as a second safety net.
+**Claim verification (#212).** A reply that asks the user to approve something — or _claims_ a
+proposal was created ("I've proposed running…") — while the turn produced no proposals is the
+classic dead end: the user has nothing to approve. The loop detects it with a two-stage check on a
+zero-proposal reply that ends the turn: a cheap lexical claim-pattern check (`claimsProposalReply`)
+fires first; when the reply merely _mentions_ approval-ish language, a broad lexical gate
+(`APPROVAL_LANGUAGE_PATTERN`) decides whether to run a one-shot verifier (`verifyApprovalClaim` —
+one small tool-less, temperature-0 classification answering YES/NO: does the reply ask the user to
+approve, confirm, or sign off on a specific action, or claim an approval request already exists?).
+Verifier failures (LLM not configured, unreachable, unparseable answer) skip the nudge — it is a
+best-effort guard, and the frontend button below is the last net.
+
+When verification passes, the copilot is sent back **once** with the verification nudge ("no
+proposal was created this turn — call the matching mutating tool now"). The nudge fires at most once
+per turn; if the copilot honestly reports it cannot create the proposal, the turn ends with that
+explanation. The frontend shows a matching `Request the proposal` nudge button on such replies as a
+second safety net; its phrase list (`needsProposalNudge` in `frontend/src/copilot-followup.js`) is
+deliberately broader than the claim patterns, so the button shows up on most approval-asking replies
+even when the in-loop verification did not fire (issue #212: the button used to miss most of them).
 
 **Read-only tools (auto-execute):**
 
@@ -283,6 +294,15 @@ button on such replies as a second safety net.
 - `comfyui_status` `{endpoint}` — GETs `{endpoint}/system_stats` (queue, devices, VRAM)
 - `benchmark_results` `{model_id}` — the model's benchmark measurement rows plus the status of its
   three most recent benchmark jobs
+- `job_errors` `{job_id?|model_id?, limit?}` — reads the job queue's error output: `job_id` is the
+  deep read (one job's `error_text` — the runner's error output — plus its event log), `model_id`
+  lists the model's most recent jobs as summaries (default 3, max 10). Gives the copilot the
+  runner's error from ANY failed queued run (generation, benchmark, cleanup, transcription) instead
+  of asking the user to run the runner and paste the error (issue #211)
+- `smoke_test_results` `{model_id, limit?}` — reads back the model's most recent `run_smoke_test`
+  runs from the persisted `smoke_test_runs` table (migration 0033; newest 10 per model kept):
+  status, exit code, duration, error tail. The inline smoke result scrolls out of the agent's
+  32-message history, so this is the durable re-read path (issue #211)
 
 **Mutating tools (admin-only; proposals unless the model's auto-approval is on):**
 
@@ -305,7 +325,8 @@ button on such replies as a second safety net.
   error_tail?, note}`
   — `failed` carries the stderr tail (the error to fix); `started_ok` means the process ran the full
   timeout without failing (startup healthy, not a speed/quality measurement). `local_cli` models
-  only, must be installed.
+  only, must be installed. Every completed run is recorded in `smoke_test_runs` for later readback
+  (`smoke_test_results`).
 - `run_benchmark` `{model_id}` — enqueues the deterministic benchmark job (fixed prompts, 2
   candidates per benchmarkable task type; `services/model_benchmark.ts`). It returns the job id
   immediately — the run is asynchronous in the job queue (hours on CPU); 400 when a benchmark for
@@ -458,14 +479,21 @@ appears, so a human can retry or reject it) and the step is reported as
 system prompt tells the copilot which models have auto-approval on, and its fix-loop rule is
 smoke-test-first: validate every change with `run_smoke_test` instead of asking the user to run the
 model and paste the error back, and only run a (slow, asynchronous) benchmark after the smoke test
-passes.
+passes. Error readback survives the conversation window: smoke runs are persisted per model (re-read
+them with `smoke_test_results`), and failed queued runs keep their error text + event log in the job
+queue (readable with `job_errors`) — so the copilot never has to ask the user to re-run the runner
+and paste the error (issue #211).
 
 **No approval without a proposal.** The system prompt forbids the dead end where the copilot ends a
 turn asking the user to approve something it never proposed: "If you ask the user to approve
-something, you must have called the matching mutating tool in this same turn." As a UI-level
+something, you must have called the matching mutating tool in this same turn." #212 strengthens the
+rule with the positive framing — "The proposal card IS the approval request — there is no separate
+'ask for approval' step" — and names the phrases that betray the dead end ("please approve", "ready
+for your approval", "should I proceed") without a tool call in the same turn. As a UI-level
 backstop, an assistant reply that asks for approval but created zero proposals shows a
 `Request the proposal` nudge button, which sends a synthetic follow-up pointing out the gap and
-demanding the tool call.
+demanding the tool call; the in-loop claim verification above catches most such replies before they
+are ever presented.
 
 ## Conversation logging
 

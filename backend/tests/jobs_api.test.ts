@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, it } from "@std/testing/bdd";
 import { assert, assertEquals } from "@std/assert";
 import { closeDb } from "../src/db/database.ts";
 import { createAsset, createAssetVersion } from "../src/db/assets.ts";
-import { registerModel } from "../src/db/models.ts";
+import { deleteModel, registerModel } from "../src/db/models.ts";
 import { fetchWithRetry, freshMemoryDb, withServer } from "./helpers/http.ts";
 import { resetContentStore } from "../src/storage/content_store.ts";
 
@@ -37,6 +37,7 @@ interface JobBody {
   id: string;
   job_type: string;
   model_id: string;
+  model_backend: string | null;
   asset_id: string | null;
   prompt_text: string | null;
   seed: string | null;
@@ -645,6 +646,104 @@ describe("jobs api", () => {
           ownerToken,
         );
         assertEquals(missing.status, 404);
+      })();
+    });
+  });
+
+  it("carries each job's model backend so remote jobs never offer a device shift", async () => {
+    await withServer((base) => {
+      baseUrl = base;
+      return (async () => {
+        // A remote-API model: a hosted ComfyUI endpoint, no local model file.
+        const remoteId = registerModel(ownerId, {
+          name: "shift-api-remote",
+          version: "1.0",
+          backend: "comfyui",
+          task_types: ["text_to_image"],
+          enabled: true,
+          default_settings: {
+            endpoint: "http://127.0.0.1:9",
+            workflow: { "1": { class_type: "KSampler" } },
+          },
+        }).id;
+        const cliId = registerModel(ownerId, {
+          name: "shift-api-cli-payload",
+          version: "1.0",
+          backend: "local_cli",
+          task_types: ["text_to_image"],
+          enabled: true,
+          default_settings: { command: "sd-runner" },
+        }).id;
+
+        const remoteRes = await post(
+          `/api/v1/jobs`,
+          {
+            job_type: "text_to_image",
+            model_id: remoteId,
+            asset_id: assetId,
+            prompt_text: "remote api job",
+          },
+          ownerToken,
+        );
+        assertEquals(remoteRes.status, 201);
+        const remoteJobId = ((await remoteRes.json()) as { job: JobBody }).job.id;
+        const cliRes = await post(
+          `/api/v1/jobs`,
+          {
+            job_type: "text_to_image",
+            model_id: cliId,
+            asset_id: assetId,
+            prompt_text: "local cli job",
+          },
+          ownerToken,
+        );
+        assertEquals(cliRes.status, 201);
+        const cliJobId = ((await cliRes.json()) as { job: JobBody }).job.id;
+        const mockRes = await post(
+          `/api/v1/jobs`,
+          {
+            job_type: "text_to_image",
+            model_id: modelId,
+            asset_id: assetId,
+            prompt_text: "mock job payload",
+          },
+          ownerToken,
+        );
+        assertEquals(mockRes.status, 201);
+        const mockJobId = ((await mockRes.json()) as { job: JobBody }).job.id;
+
+        // The list carries the backend of each job's own model.
+        const list = await (await get(`/api/v1/jobs`, ownerToken)).json() as JobBody[];
+        const remote = list.find((j) => j.id === remoteJobId);
+        const cli = list.find((j) => j.id === cliJobId);
+        const mock = list.find((j) => j.id === mockJobId);
+        assert(remote, "remote job missing from the list");
+        assert(cli, "local_cli job missing from the list");
+        assert(mock, "mock job missing from the list");
+        assertEquals(remote.model_backend, "comfyui");
+        assertEquals(cli.model_backend, "local_cli");
+        assertEquals(mock.model_backend, "mock");
+
+        // The single-job read carries it too.
+        const detail = await (await get(`/api/v1/jobs/${remoteJobId}`, ownerToken))
+          .json() as JobBody;
+        assertEquals(detail.model_backend, "comfyui");
+
+        // The endpoint still enforces local_cli-only for remote models.
+        const shift = await post(
+          `/api/v1/jobs/${remoteJobId}/device`,
+          { device: "cuda" },
+          ownerToken,
+        );
+        assertEquals(shift.status, 400);
+
+        // A dangling model_id (model deleted after the job was queued) reads
+        // null — the LEFT JOIN keeps the job and reports no backend, so the
+        // UI fails closed and hides the device button.
+        assert(deleteModel(ownerId, remoteId));
+        const dangling = await (await get(`/api/v1/jobs/${remoteJobId}`, ownerToken))
+          .json() as JobBody;
+        assertEquals(dangling.model_backend, null);
       })();
     });
   });

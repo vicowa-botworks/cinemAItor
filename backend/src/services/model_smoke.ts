@@ -7,6 +7,7 @@
 // health but not output quality or speed (use run_benchmark for those).
 import { badRequest, notFound } from "../errors.ts";
 import { getModel, type Model } from "../db/models.ts";
+import { createSmokeRun } from "../db/smoke_runs.ts";
 import { getContentStore } from "../storage/content_store.ts";
 import { cliExtraEnv, renderCliArgs } from "./adapters.ts";
 import { hfTokenForUrl } from "./huggingface.ts";
@@ -137,6 +138,30 @@ export async function runSmokeTest(
     }
   }, timeout * 1000);
   const startedAt = Date.now();
+
+  // Every completed run is recorded for the copilot's smoke_test_results
+  // readback (issue #211): the inline tool result is ephemeral (trimmed out of
+  // the agent history after 32 messages), so re-reading a past run later
+  // needs a durable copy. Best-effort — a failed record write never fails the
+  // smoke test itself.
+  const settle = (result: SmokeTestResult): SmokeTestResult => {
+    try {
+      createSmokeRun({
+        model_id: model.id,
+        status: result.status,
+        exit_code: result.exit_code,
+        duration_ms: result.duration_ms,
+        timeout_seconds: timeout,
+        output_written: result.output_written,
+        error_tail: result.error_tail,
+        note: result.note,
+      });
+    } catch {
+      // Readback persistence is an add-on; never break the run report.
+    }
+    return result;
+  };
+
   try {
     const hardDeadline = new Promise<"wait">((resolve) =>
       setTimeout(() => resolve("wait"), timeout * 1000 + KILL_GRACE_MS)
@@ -149,7 +174,7 @@ export async function runSmokeTest(
     if (settled === "wait") {
       // The direct child is gone but a grandchild still holds the pipes.
       const status: SmokeTestStatus = timedOut || !output_written ? "started_ok" : "ok";
-      return {
+      return settle({
         status,
         exit_code: null,
         duration_ms,
@@ -158,12 +183,12 @@ export async function runSmokeTest(
         note: timedOut
           ? `Ran the full ${timeout}s without failing (output pipes held by a grandchild) — startup looks healthy; use a benchmark to measure a full generation.`
           : "The process exited but a grandchild held the output pipes; treated as a startup pass.",
-      };
+      });
     }
 
     const output = await outputPromise;
     if (output.success) {
-      return {
+      return settle({
         status: "ok",
         exit_code: output.code,
         duration_ms,
@@ -176,10 +201,10 @@ export async function runSmokeTest(
           : `Exited 0 in ${
             (duration_ms / 1000).toFixed(1)
           }s but wrote no output file at the {output} path.`,
-      };
+      });
     }
     if (timedOut) {
-      return {
+      return settle({
         status: "started_ok",
         exit_code: output.code,
         duration_ms,
@@ -187,9 +212,9 @@ export async function runSmokeTest(
         error_tail: tailOf(output) || null,
         note:
           `Ran the full ${timeout}s without failing — startup looks healthy; use a benchmark to measure a full generation.`,
-      };
+      });
     }
-    return {
+    return settle({
       status: "failed",
       exit_code: output.code,
       duration_ms,
@@ -197,7 +222,7 @@ export async function runSmokeTest(
       error_tail: tailOf(output),
       note:
         `Exited with code ${output.code} — fix the root cause in error_tail, then smoke-test again.`,
-    };
+    });
   } finally {
     clearTimeout(timer);
     await Deno.remove(outPath).catch(() => {});

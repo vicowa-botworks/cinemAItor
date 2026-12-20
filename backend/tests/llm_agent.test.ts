@@ -10,7 +10,7 @@ import {
 } from "@std/assert";
 import { AppError } from "../src/errors.ts";
 import { closeDb, getDb } from "../src/db/database.ts";
-import { BENCHMARK_JOB_TYPE, createJob } from "../src/db/jobs.ts";
+import { BENCHMARK_JOB_TYPE, createJob, finishJob } from "../src/db/jobs.ts";
 import {
   registerModel as dbRegisterModel,
   setModelInstalled,
@@ -23,6 +23,7 @@ import { storageLayout } from "../src/storage/paths.ts";
 import { modelDir } from "../src/services/model_files.ts";
 import {
   AGENT_MAX_HISTORY,
+  APPROVAL_LANGUAGE_PATTERN,
   claimsProposalReply,
   copilotSystemPrompt,
   createProposal,
@@ -1213,6 +1214,88 @@ describe("llm agent runtime tools", () => {
     });
   });
 
+  it("job_errors reads a failed job's error text and its model's recent jobs", async () => {
+    await withServer(async (base) => {
+      baseUrl = base;
+      const id = await registerModel("Err Model");
+      const job = createJob(1, { job_type: "text_to_image", model_id: id });
+      finishJob(job.id, "failed", {
+        errorText: "ModuleNotFoundError: No module named 'torch'",
+      });
+      const body = await agentTurn(
+        [
+          { id: "call_err", name: "job_errors", args: { job_id: job.id } },
+          { id: "call_err_model", name: "job_errors", args: { model_id: id } },
+        ],
+        "what failed?",
+      );
+      const steps = stepsOf(body);
+      assertEquals(steps.length, 2);
+      assertEquals(steps[0].status, "ok");
+      assertEquals(steps[1].status, "ok");
+      const toolMsgs = (llm.requests[llm.requests.length - 1].messages as Array<
+        Record<string, unknown>
+      >).filter((m) => m.role === "tool");
+      assertEquals(toolMsgs.length, 2);
+      // Deep read: the job's error text + event log.
+      const deep = String(toolMsgs[0].content);
+      assertMatch(deep, /ModuleNotFoundError/);
+      assertMatch(deep, /"status":"failed"/);
+      assertMatch(deep, /"events":/);
+      // Summary read: the model's recent jobs, with the deep-read hint.
+      const summary = String(toolMsgs[1].content);
+      assertMatch(summary, new RegExp(job.id));
+      assertMatch(summary, /Summaries of the model's most recent jobs/);
+    });
+  });
+
+  it("smoke_test_results reads back a past smoke run's error tail", async () => {
+    await withServer(async (base) => {
+      baseUrl = base;
+      const binDir = Deno.makeTempDirSync({ prefix: "smoke_readback_" });
+      const failSh = join(binDir, "fail.sh");
+      await Deno.writeTextFile(
+        failSh,
+        "#!/usr/bin/env bash\necho \"ModuleNotFoundError: No module named 'torch'\" >&2\nexit 3\n",
+      );
+      await Deno.chmod(failSh, 0o755);
+      const id = await registerModel("Readback Model", {
+        backend: "local_cli",
+        default_settings: {
+          command: failSh,
+          args: ["--prompt", "{prompt}", "--output", "{output}"],
+        },
+      });
+      assertExists(setModelInstalled(id, "f".repeat(64)));
+      await setAutoApprove(id, true);
+      // First turn: the smoke test runs and fails (and is recorded).
+      const smokeBody = await agentTurn(
+        [
+          {
+            id: "call_smoke",
+            name: "run_smoke_test",
+            args: { model_id: id, timeout_seconds: 10 },
+          },
+        ],
+        "smoke test it",
+      );
+      assertMatch(String(stepsOf(smokeBody)[0].summary), /smoke test failed \(exit 3/);
+      // Second turn: read the persisted run back — no re-run, no user paste.
+      const body = await agentTurn(
+        [{ id: "call_rb", name: "smoke_test_results", args: { model_id: id } }],
+        "what did the smoke test say?",
+      );
+      assertEquals(stepsOf(body)[0].status, "ok");
+      assertMatch(String(stepsOf(body)[0].summary), /1 smoke run\(s\) read back/);
+      const toolMsg = (llm.requests[llm.requests.length - 1].messages as Array<
+        Record<string, unknown>
+      >).find((m) => m.role === "tool");
+      assertMatch(String(toolMsg?.content), /ModuleNotFoundError/);
+      assertMatch(String(toolMsg?.content), /"status":"failed"/);
+      await Deno.remove(binDir, { recursive: true });
+    });
+  });
+
   it("a failed auto-approval leaves the proposal pending for manual retry", async () => {
     await withServer(async (base) => {
       baseUrl = base;
@@ -1442,6 +1525,12 @@ describe("copilot system prompt", () => {
     assertMatch(prompt, /continue the plan and propose the next steps/);
     assertMatch(prompt, /Do not re-propose a pending step with identical arguments/);
     assertMatch(prompt, /propose the CORRECTED version as a new proposal/);
+    // #212: the proposal card IS the approval request — name the failure
+    // mode and the phrases that signal it, so the model catches itself
+    // before ending a turn with nothing to click.
+    assertMatch(prompt, /The proposal card IS the approval request/);
+    assertMatch(prompt, /there is no separate 'ask for approval' step/);
+    assertMatch(prompt, /leaves the user nothing to click/);
   });
 
   it("lists the caller's pending proposals live", async () => {
@@ -1531,6 +1620,44 @@ describe("claimsProposalReply", () => {
     assert(!claimsProposalReply("I did not propose anything — I need the repo ID first."));
     assert(!claimsProposalReply("All done, the plan is complete."));
     assert(!claimsProposalReply(""));
+  });
+});
+
+describe("APPROVAL_LANGUAGE_PATTERN", () => {
+  it("gates approval-seeking phrasing the claim patterns miss", () => {
+    assert(
+      APPROVAL_LANGUAGE_PATTERN.test(
+        "I've set up an approval request for the dependency install — go ahead and approve it.",
+      ),
+    );
+    assert(APPROVAL_LANGUAGE_PATTERN.test("Ready for your sign-off on the install step."));
+    assert(APPROVAL_LANGUAGE_PATTERN.test("Please consent to the dependency install."));
+    assert(APPROVAL_LANGUAGE_PATTERN.test("It's your call whether to proceed."));
+    assert(APPROVAL_LANGUAGE_PATTERN.test("Awaiting your go-ahead — I can register the model."));
+    assert(
+      APPROVAL_LANGUAGE_PATTERN.test(
+        "Please confirm you want the production profile before I queue the render.",
+      ),
+    );
+    assert(APPROVAL_LANGUAGE_PATTERN.test("Should I proceed with installing the dependencies?"));
+    assert(
+      APPROVAL_LANGUAGE_PATTERN.test("Do you want me to register the model from HuggingFace?"),
+    );
+    assert(APPROVAL_LANGUAGE_PATTERN.test("I'm ready to proceed once you give the word."));
+  });
+
+  it("does not gate resolved past-tense or approval-free replies", () => {
+    assert(!APPROVAL_LANGUAGE_PATTERN.test("The job you approved earlier finished successfully."));
+    assert(!APPROVAL_LANGUAGE_PATTERN.test("The user confirmed the settings yesterday."));
+    assert(
+      !APPROVAL_LANGUAGE_PATTERN.test(
+        "We look to the task defaults when a picker omits the model.",
+      ),
+    );
+    assert(
+      !APPROVAL_LANGUAGE_PATTERN.test("Here are the three registered models and their task types."),
+    );
+    assert(!APPROVAL_LANGUAGE_PATTERN.test(""));
   });
 });
 
@@ -1729,6 +1856,113 @@ describe("llm agent claim-verification nudge", () => {
       assertEquals(body.steps.length, 0);
       assertMatch(body.reply, /not installed/);
       // Two LLM calls: the claimed turn + one nudge pass. No loop.
+      assertEquals(llm.requests.length, 2);
+    });
+  });
+
+  it("nudges when the verifier confirms approval-seeking phrasing the claim patterns miss", async () => {
+    await withServer(async (base) => {
+      baseUrl = base;
+      await setLlmEndpoint(llm.url);
+      script = [
+        // No CLAIM_PROPOSAL_PATTERN matches this phrasing — only the broad
+        // gate ("approval request", "go ahead", "approve") does.
+        {
+          content:
+            "I've set up an approval request for the dependency install — go ahead and approve it.",
+        },
+        // The verification call's answer.
+        { content: "YES" },
+        {
+          toolCalls: [{
+            id: "call_deps",
+            name: "install_model_deps",
+            args: { model_id: "verifier_nudge_model" },
+          }],
+        },
+        { content: "Done — the install proposal is ready for approval." },
+      ];
+      const res = await post("/api/v1/llm/agent", {
+        history: [{ role: "user", content: "fix the model" }],
+      }, adminToken);
+      assertEquals(res.status, 200);
+      const body = (await res.json()) as {
+        reply: string;
+        steps: Array<{ tool: string; status: string }>;
+        proposals: Array<{ id: string; tool: string }>;
+      };
+      assertEquals(body.proposals.length, 1);
+      assertEquals(body.proposals[0].tool, "install_model_deps");
+      assertEquals(llm.requests.length, 4);
+      // The second LLM request is the verifier: no tools, its own system
+      // prompt, and the dead-ended reply as the message to judge.
+      const verify = llm.requests[1];
+      assertEquals(verify.tools, undefined);
+      const verifyMessages = verify.messages as Array<{ role: string; content?: string }>;
+      assertEquals(verifyMessages[0].role, "system");
+      assertMatch(String(verifyMessages[0].content), /You verify ONE assistant message/);
+      assertMatch(String(verifyMessages[1].content), /approval request for the dependency install/);
+      // The third request carries the verification nudge.
+      const nudged = llm.requests[2].messages as Array<{ role: string; content?: string }>;
+      assertMatch(String(nudged[nudged.length - 1].content), /no proposal was created this turn/);
+    });
+  });
+
+  it("does not verify or nudge a reply with no approval language", async () => {
+    await withServer(async (base) => {
+      baseUrl = base;
+      await setLlmEndpoint(llm.url);
+      script = [
+        { content: "Here are the three registered models and their task types." },
+      ];
+      const res = await post("/api/v1/llm/agent", {
+        history: [{ role: "user", content: "what models do we have?" }],
+      }, adminToken);
+      assertEquals(res.status, 200);
+      const body = (await res.json()) as { reply: string; proposals: unknown[] };
+      assertEquals(body.proposals.length, 0);
+      // One LLM call: the gate did not fire, so no verification call happened.
+      assertEquals(llm.requests.length, 1);
+    });
+  });
+
+  it("ends the turn without a nudge when the verifier answers NO", async () => {
+    await withServer(async (base) => {
+      baseUrl = base;
+      await setLlmEndpoint(llm.url);
+      script = [
+        // An open question to the user, not an approval request: the gate
+        // fires ("go ahead"), the verifier decides it is not a dead end.
+        { content: "Should I go ahead with installing the dependencies now?" },
+        { content: "NO" },
+      ];
+      const res = await post("/api/v1/llm/agent", {
+        history: [{ role: "user", content: "set up the model" }],
+      }, adminToken);
+      assertEquals(res.status, 200);
+      const body = (await res.json()) as { reply: string; proposals: unknown[] };
+      assertEquals(body.proposals.length, 0);
+      assertMatch(body.reply, /Should I go ahead/);
+      // Two LLM calls: the turn + the verification. No nudge iteration.
+      assertEquals(llm.requests.length, 2);
+      assertEquals(llm.requests[1].tools, undefined);
+    });
+  });
+
+  it("does not nudge on an unparseable verifier answer", async () => {
+    await withServer(async (base) => {
+      baseUrl = base;
+      await setLlmEndpoint(llm.url);
+      script = [
+        { content: "Please approve the install step." },
+        { content: "I'm not sure how to answer that." },
+      ];
+      const res = await post("/api/v1/llm/agent", {
+        history: [{ role: "user", content: "install deps" }],
+      }, adminToken);
+      assertEquals(res.status, 200);
+      const body = (await res.json()) as { reply: string; proposals: unknown[] };
+      assertEquals(body.proposals.length, 0);
       assertEquals(llm.requests.length, 2);
     });
   });

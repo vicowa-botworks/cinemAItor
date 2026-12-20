@@ -189,7 +189,9 @@ app-root (main router)
  ├── job-monitor (queue monitor: auto-refresh polling + live `/ws/v1/jobs` WebSocket
 │   │            updates (see `job-events.js`), status/type/project filters, progress bars,
  │   │            per-job detail + event log, cancel/retry + cpu↔cuda device
- │   │            shift (re-queues a local_cli job on the other device, mid-run))
+ │   │            shift (re-queues a local_cli job on the other device, mid-run; the
+ │   │            button is offered only for local_cli jobs — gated on the job's own
+ │   │            model_backend, so remote-API jobs never see it))
 ├── job-events (shared WebSocket client: one socket multiplexed across consumers, token
 │   │           handshake auth, reconnect with backoff, polling kept as fallback)
 ├── script-list (versioned Fountain-lite screenplays per project: create + project filter,
@@ -419,7 +421,10 @@ server.ts (entry point)
   ├── Job routes (/api/v1/jobs/*, auth middleware)
   │   ├── Queue + events, cancel/retry + device shift (POST /:id/device moves a
   │   │   local_cli job cpu↔cuda: cancels an in-flight run, re-queues on the new
-  │   │   device, all other settings intact); in-process runner with leases + recovery
+  │   │   device, all other settings intact); list/detail jobs carry `model_backend`
+  │   │   (the registry joined per job; null for model-less jobs and deleted models)
+  │   │   so the UI offers the shift only for local_cli jobs; in-process runner with
+  │   │   leases + recovery
    │   ├── Adapters (services/adapters.ts): mock (deterministic), local_cli (user command per
      │   │   candidate, {prompt}/{seed}/{input:<i>}/{width}/{height}/{output} placeholders), comfyui (workflow graph
      │   │   → /upload/image + /prompt + /history poll + /view; {{input:<i>}} reference slots typed by the
@@ -560,6 +565,9 @@ server.ts (entry point)
     │   │   run_smoke_test (local_cli command once, bounded 60–180 s, returns exit code +
     │   │   stderr tail — services/model_smoke.ts), run_benchmark (enqueues the async
     │   │   deterministic benchmark job), benchmark_results (read its rows + job status),
+    │   │   job_errors (read a failed job's error text + event log by job_id, or its model's
+    │   │   recent jobs by model_id — readback for queued-run runner errors), smoke_test_results
+    │   │   (read back the persisted smoke_test_runs log — migration 0033),
     │   │   add_mcp_server (registers a new MCP tool server — the copilot's way to "install"
     │   │   a server installed purely by registration; same createMcpServer path as the REST
     │   │   route, docs/mcp.md)
@@ -572,9 +580,12 @@ server.ts (entry point)
      │   │   each next action still requires explicit approval (see docs/llm.md).
     │   │   Guard rails: proposals dedupe per conversation (same tool + identical args while
     │   │   pending → the existing proposal is returned, `duplicate` step), and a reply that
-    │   │   claims a proposal ("I've proposed…") while creating none triggers one in-loop
-    │   │   verification nudge so the tool call actually happens (the frontend's
-    │   │   "Ask for the proposal" button is the second safety net).
+    │   │   asks for approval ("please approve…", "ready for your approval") or claims a
+    │   │   proposal ("I've proposed…") while creating none triggers one in-loop verification
+    │   │   nudge so the tool call actually happens — a cheap claim-pattern check first, then
+    │   │   a broad lexical gate + one small LLM classification (verifyApprovalClaim) for
+    │   │   approval-mentioning phrasing (docs/llm.md; the frontend's "Request the proposal"
+    │   │   button with its broader phrase list is the second safety net).
     │   │   Conversation logging: `conversation_id` on the agent request (or on a proposal
    │   │   via its origin turn) persists the exchange to the llm_conversations/llm_messages
    │   │   tables (db/llm_conversations.ts, migration 0025) — user/assistant rows with
