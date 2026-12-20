@@ -336,7 +336,10 @@ bytes, then removed. A non-zero exit fails the job with the last 1500 chars of s
 fallback). Cancellation kills the child between candidates. Runners may also print
 `RUNNER_STATUS {"key": value}` lines to stdout — each line is forwarded live to the job card as a
 `runner.log` event (e.g. `device=cuda, free_vram_gib=95.1`, so multi-hour generations report which
-device they use; see `docs/jobs.md`).
+device they use; see `docs/jobs.md`). A numeric `progress` key additionally drives the job's
+progress bar. The adapter also injects `RUNNER_TIMEOUT_SECONDS` (the `timeout_seconds` deadline on
+which it SIGKILLs the child) into the runner's env, so a runner polling a remote backend can align
+its internal wait deadline with the time the app actually allows.
 
 Example:
 

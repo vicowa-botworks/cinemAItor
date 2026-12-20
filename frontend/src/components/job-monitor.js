@@ -558,7 +558,10 @@ export class JobMonitor extends LitElement {
           <span class="prompt">${job.prompt_text || "(no prompt)"}</span>
           ${ACTIVE_STATUSES.has(job.status) && job.status === "running"
             ? html`
-              <div class="progress-wrap">
+              <div
+                class="progress-wrap"
+                title="Reported by the generation runner while the job runs (RUNNER_STATUS lines on its stdout); the bar moves as the runner reports progress."
+              >
                 <div class="progress-label">${Math.round(job.progress)}%</div>
                 <div class="progress">
                   <span style="width: ${job.progress}%"></span>

@@ -452,6 +452,92 @@ describe("job runner", () => {
     assertEquals(log.message, "device=cuda, free_vram_gib=95.1");
   });
 
+  it("injects RUNNER_TIMEOUT_SECONDS so runners align with the kill deadline", async () => {
+    // The adapter SIGKILLs the runner after timeout_seconds; the runner needs
+    // that deadline in its env to finish internal work (polling a remote job,
+    // downloading the result) inside the time the app allows. Fail with the
+    // observed value in the tail when it is missing or wrong.
+    const model = registerModel(ownerId, {
+      name: "timeout-env-cli",
+      version: "1.0",
+      backend: "local_cli",
+      task_types: ["text_to_image"],
+      enabled: true,
+      default_settings: {
+        command: "sh",
+        args: [
+          "-c",
+          '[ "$RUNNER_TIMEOUT_SECONDS" = "777" ] && : > {output} || ' +
+          '{ echo "RUNNER_TIMEOUT_SECONDS=${RUNNER_TIMEOUT_SECONDS:-unset}" >&2; false; }',
+        ],
+        timeout_seconds: 777,
+      },
+    });
+    const asset = canvasAsset();
+    const job = createJob(ownerId, {
+      job_type: "text_to_image",
+      model_id: model.id,
+      asset_id: asset,
+      prompt_text: "timeout env check",
+    });
+    const runner = startJobRunner({ pollMs: 5 });
+    runners.push(runner);
+    await waitFor(() => getJob(job.id)?.status === "succeeded", 15000);
+  });
+
+  it("drives the job progress bar from a numeric RUNNER_STATUS progress", async () => {
+    // A runner polling a progress-reporting backend (e.g. the LiteLLM video
+    // API) emits RUNNER_STATUS lines with a numeric `progress`; each one must
+    // surface as a progress event carrying the value, not only a runner.log
+    // line.
+    const model = registerModel(ownerId, {
+      name: "progress-cli",
+      version: "1.0",
+      backend: "local_cli",
+      task_types: ["text_to_image"],
+      enabled: true,
+      default_settings: {
+        command: "sh",
+        args: [
+          "-c",
+          'echo \'RUNNER_STATUS {"status":"queued"}\'; ' +
+          'echo \'RUNNER_STATUS {"status":"in_progress","progress":42}\'; ' +
+          'echo \'RUNNER_STATUS {"status":"completed","progress":100}\'; ' +
+          ": > {output}",
+        ],
+        timeout_seconds: 30,
+      },
+    });
+    const asset = canvasAsset();
+    const job = createJob(ownerId, {
+      job_type: "text_to_image",
+      model_id: model.id,
+      asset_id: asset,
+      prompt_text: "progress check",
+    });
+    const runner = startJobRunner({ pollMs: 5 });
+    runners.push(runner);
+    await waitFor(() => getJob(job.id)?.status === "succeeded", 15000);
+    const progressEvents = listJobEvents(job.id).filter(
+      (e) =>
+        e.event_type === "progress" &&
+        typeof (e.data as Record<string, unknown> | null)?.progress === "number",
+    );
+    const values = progressEvents.map(
+      (e) => (e.data as Record<string, unknown>).progress,
+    );
+    // 42 and 100 come from the runner; the queued line has no progress key.
+    assert(values.includes(42), `progress 42 missing from ${JSON.stringify(values)}`);
+    assert(values.includes(100), `progress 100 missing from ${JSON.stringify(values)}`);
+    const logMsgs = listJobEvents(job.id)
+      .filter((e) => e.event_type === "runner.log")
+      .map((e) => e.message);
+    assert(
+      logMsgs.includes("status=queued"),
+      `runner.log for the queued line missing from ${JSON.stringify(logMsgs)}`,
+    );
+  });
+
   it("updateJobLease only extends leases owned by the caller", async () => {
     const model = mockT2IModel();
     const asset = canvasAsset();
