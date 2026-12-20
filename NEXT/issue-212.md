@@ -8,11 +8,11 @@
   `APPROVAL_LANGUAGE_PATTERN` gate decides whether to run one small tool-less LLM classification
   (`verifyApprovalClaim`, temperature 0). A verified dead end gets the existing one-shot in-loop
   nudge; verifier failures (no LLM configured, unreachable, unparseable answer) skip the nudge and
-  leave the frontend button as the last net. The frontend `needsProposalNudge` phrase list widens
-  25 → 59 so the `Request the proposal` button covers most approval-asking shapes.
-- **D-0006** (`10967e3`): the copilot system prompt's approval rule now states the mechanism
-  ("The proposal card IS the approval request — there is no separate 'ask for approval' step") and
-  names the phrases that betray the dead end ("please approve", "ready for your approval", "should I
+  leave the frontend button as the last net. The frontend `needsProposalNudge` phrase list widens 25
+  → 59 so the `Request the proposal` button covers most approval-asking shapes.
+- **D-0006** (`10967e3`): the copilot system prompt's approval rule now states the mechanism ("The
+  proposal card IS the approval request — there is no separate 'ask for approval' step") and names
+  the phrases that betray the dead end ("please approve", "ready for your approval", "should I
   proceed") without a tool call in the same turn.
 - Tests: backend gate unit tests + verifier YES / NO / unparseable-answer integration tests over the
   fake OpenAI server (asserting the verifier call carries no tools and its own system prompt);
@@ -21,9 +21,9 @@
 
 ## What is still owed / not measured
 
-- The verifier's YES/NO accuracy on real copilot replies is **not** measured against a live LLM — the
-  tests script the classifier's answer. A live run could reveal the gate over- or under-fires; that
-  is a tuning question for a follow-up, not a blocker for this fix.
+- The verifier's YES/NO accuracy on real copilot replies is **not** measured against a live LLM —
+  the tests script the classifier's answer. A live run could reveal the gate over- or under-fires;
+  that is a tuning question for a follow-up, not a blocker for this fix.
 - The frontend phrase list is lexical (the browser has no verifier), so it is deliberately narrower
   than the backend detector; a reply using phrasing outside all 59 phrases still reaches the user
   without the button. The backend in-loop nudge is the primary catch.
@@ -37,3 +37,11 @@
 - The gate errs toward inclusion on purpose (a false positive costs one small classification call);
   do not tighten `APPROVAL_LANGUAGE_PATTERN` to chase precision without also tightening the
   verifier, or the dead end slips through again.
+
+## Review response (2026-12-19)
+
+- PR #215's single red check was Format Check on this very page: no trailing newline at EOF plus
+  deno's markdown reflow of the list items. Fixed with the repo-root tree-walk `deno fmt` — the only
+  form that honors deno.json's fmt config; explicit-path `deno fmt <file>` applies the default
+  80-column width and diverges from it. Gate re-run green at the new head; no code changes were
+  needed.
