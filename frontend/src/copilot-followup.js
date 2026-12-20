@@ -100,6 +100,16 @@ export function followUpMessage(tool, verb, summary = "", pendingTools = []) {
  * Only consulted for turns with zero proposals, so replies that DO carry
  * proposal cards never match.
  *
+ * This list is the UI's visibility net (#212: the nudge button used to miss
+ * most approval-asking phrasings, leaving the user without the clickable
+ * fallback). The backend runs the same duty in-loop with a two-stage
+ * detector — a broad lexical gate plus an LLM verifier (`APPROVAL_LANGUAGE_PATTERN`
+ * / `verifyApprovalClaim` in `backend/src/services/llm_agent.ts`) — and
+ * nudges the copilot before the turn is even presented. This lexical list
+ * stays deliberately phrase-shaped: with no verifier here, precision keeps
+ * the caption ("This reply asks for approval but created no proposal.")
+ * honest on the replies where the button does show.
+ *
  * @param {unknown} content Assistant turn text.
  * @returns {boolean}
  */
@@ -107,20 +117,52 @@ export function needsProposalNudge(content) {
   if (typeof content !== "string" || content.trim() === "") return false;
   const c = content.toLowerCase();
   return [
+    // Approval asks — the many shapes a copilot reply uses to request one.
     "please approve",
     "approve this",
     "approve the",
+    "approve it",
+    "approve and",
+    "can you approve",
+    "could you approve",
+    "do you approve",
     "awaiting approval",
     "awaiting your approval",
     "waiting for approval",
     "waiting for your approval",
+    "pending approval",
+    "pending your",
     "needs approval",
     "needs your approval",
     "requires approval",
     "requires your approval",
+    "ready for approval",
     "your approval",
     "your consent",
+    "your sign-off",
+    "sign off",
+    "sign-off",
     "go ahead",
+    "go-ahead",
+    "okay to",
+    "ok to proceed",
+    "ready to proceed",
+    "should i proceed",
+    "can i proceed",
+    "may i proceed",
+    "want me to",
+    "over to you",
+    "your call",
+    "need you to",
+    "need permission",
+    "needs permission",
+    "requires permission",
+    "please confirm",
+    "can you confirm",
+    "could you confirm",
+    "awaiting confirmation",
+    "your confirmation",
+    // Proposal claims — "I've proposed X" with no card to show for it.
     "i've proposed",
     "i have proposed",
     "i proposed",
@@ -130,6 +172,10 @@ export function needsProposalNudge(content) {
     "proposed installing",
     "proposed writing",
     "proposed updating",
+    "proposed creating",
+    "proposed registering",
+    "proposed adding",
+    "proposed removing",
     "the proposal is",
     "approval request",
   ].some((phrase) => c.includes(phrase));

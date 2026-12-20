@@ -263,13 +263,24 @@ does not create a new one — it returns the existing proposal with a `duplicate
 `<tool>` proposal is already pending") so the model stops re-proposing it. Once the first proposal
 is approved or rejected, new proposals for the same step are allowed again.
 
-**Claim verification.** A reply that _claims_ a proposal was created ("I've proposed running…")
-while the turn produced no proposals is the classic dead end — the user has nothing to approve. The
-loop detects this phrasing and, if no proposal was created, sends the copilot back **once** with a
-verification nudge ("no proposal was created this turn — call the matching mutating tool now"). The
-nudge fires at most once per turn; if the copilot honestly reports it cannot create the proposal,
-the turn ends with that explanation. The frontend shows a matching "Ask for the proposal" nudge
-button on such replies as a second safety net.
+**Claim verification (#212).** A reply that asks the user to approve something — or _claims_ a
+proposal was created ("I've proposed running…") — while the turn produced no proposals is the
+classic dead end: the user has nothing to approve. The loop detects it with a two-stage check on a
+zero-proposal reply that ends the turn: a cheap lexical claim-pattern check (`claimsProposalReply`)
+fires first; when the reply merely _mentions_ approval-ish language, a broad lexical gate
+(`APPROVAL_LANGUAGE_PATTERN`) decides whether to run a one-shot verifier (`verifyApprovalClaim` —
+one small tool-less, temperature-0 classification answering YES/NO: does the reply ask the user to
+approve, confirm, or sign off on a specific action, or claim an approval request already exists?).
+Verifier failures (LLM not configured, unreachable, unparseable answer) skip the nudge — it is a
+best-effort guard, and the frontend button below is the last net.
+
+When verification passes, the copilot is sent back **once** with the verification nudge ("no
+proposal was created this turn — call the matching mutating tool now"). The nudge fires at most once
+per turn; if the copilot honestly reports it cannot create the proposal, the turn ends with that
+explanation. The frontend shows a matching `Request the proposal` nudge button on such replies as a
+second safety net; its phrase list (`needsProposalNudge` in `frontend/src/copilot-followup.js`) is
+deliberately broader than the claim patterns, so the button shows up on most approval-asking replies
+even when the in-loop verification did not fire (issue #212: the button used to miss most of them).
 
 **Read-only tools (auto-execute):**
 
@@ -475,10 +486,14 @@ and paste the error (issue #211).
 
 **No approval without a proposal.** The system prompt forbids the dead end where the copilot ends a
 turn asking the user to approve something it never proposed: "If you ask the user to approve
-something, you must have called the matching mutating tool in this same turn." As a UI-level
+something, you must have called the matching mutating tool in this same turn." #212 strengthens the
+rule with the positive framing — "The proposal card IS the approval request — there is no separate
+'ask for approval' step" — and names the phrases that betray the dead end ("please approve", "ready
+for your approval", "should I proceed") without a tool call in the same turn. As a UI-level
 backstop, an assistant reply that asks for approval but created zero proposals shows a
 `Request the proposal` nudge button, which sends a synthetic follow-up pointing out the gap and
-demanding the tool call.
+demanding the tool call; the in-loop claim verification above catches most such replies before they
+are ever presented.
 
 ## Conversation logging
 

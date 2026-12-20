@@ -580,9 +580,12 @@ server.ts (entry point)
      │   │   each next action still requires explicit approval (see docs/llm.md).
     │   │   Guard rails: proposals dedupe per conversation (same tool + identical args while
     │   │   pending → the existing proposal is returned, `duplicate` step), and a reply that
-    │   │   claims a proposal ("I've proposed…") while creating none triggers one in-loop
-    │   │   verification nudge so the tool call actually happens (the frontend's
-    │   │   "Ask for the proposal" button is the second safety net).
+    │   │   asks for approval ("please approve…", "ready for your approval") or claims a
+    │   │   proposal ("I've proposed…") while creating none triggers one in-loop verification
+    │   │   nudge so the tool call actually happens — a cheap claim-pattern check first, then
+    │   │   a broad lexical gate + one small LLM classification (verifyApprovalClaim) for
+    │   │   approval-mentioning phrasing (docs/llm.md; the frontend's "Request the proposal"
+    │   │   button with its broader phrase list is the second safety net).
     │   │   Conversation logging: `conversation_id` on the agent request (or on a proposal
    │   │   via its origin turn) persists the exchange to the llm_conversations/llm_messages
    │   │   tables (db/llm_conversations.ts, migration 0025) — user/assistant rows with
