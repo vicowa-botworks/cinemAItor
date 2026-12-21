@@ -119,3 +119,20 @@ The bullet above was accurate when written; the state moved minutes later, measu
   shim — `gh issue edit` maps to `issue-add-label` only, `gh api` has no body-PATCH mapping,
   `gh pr edit` is not a verb. Body corrections ride `gh pr comment` (done:
   pull/229#issuecomment-7923365902). Pinned to project memory.
+
+## 2026-12-21 final note — second approval and its dismissal (last push from this unit)
+
+State moved again after the correction above; measured on read-back:
+
+- The reviewer re-reviewed at `93dd66b` (submitted 2026-12-21T19:12:26Z) and **approved** again:
+  verified this page's addendum against the patch (docs-only, accurate), confirmed all 7 checks
+  green at that head, and explicitly retired the standing CHANGES_REQUESTED at `28b039b`.
+- That approval now reads DISMISSED: the review-state correction above (`8448c0e`, this page +23/-0,
+  no code) moved head past the reviewed commit — the same push-dismisses-review mechanism.
+- Measured state at this writing: `reviewDecision` empty, `mergeStateStatus` BLOCKED, `mergeable`
+  MERGEABLE; CI all-7 green at `8448c0e` (run 50877814011). The code delta between the last approved
+  commit (`93dd66b`) and head is docs-only (this page).
+- The second dismissal note is posted on the PR: pull/229#issuecomment-7923643872. This correction
+  commit is the last push planned from this unit; the re-request is the supervisor's call. The final
+  CI readback for this head is recorded in the tick's hand-off message — a page cannot cite its own
+  head's CI result.
