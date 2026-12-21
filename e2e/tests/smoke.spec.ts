@@ -27,6 +27,8 @@ const BOOT_COMPONENTS = [
   "asset-list",
   "asset-generate",
   "asset-reference-picker",
+  "reference-pack-picker",
+  "reference-pack-manager",
   "timeline-detail",
   "job-monitor",
 ];
