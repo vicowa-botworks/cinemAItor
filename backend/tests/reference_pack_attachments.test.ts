@@ -88,8 +88,8 @@ describe("reference pack attachments on creative objects", () => {
 
   afterEach(() => closeDb());
 
-  it("attaches and detaches packs on a scene via PATCH", async () =>
-    withTestServer(async () => {
+  it("attaches and detaches packs on a scene via PATCH", async () => {
+    await withTestServer(async () => {
       const pack = createPack({ unique_slug: uniqueSlug("pack"), display_name: "Cast" }, ownerId);
 
       const scene = await post(
@@ -131,10 +131,11 @@ describe("reference pack attachments on creative objects", () => {
         (detached.json as { reference_pack_ids: string[] }).reference_pack_ids,
         [],
       );
-    }));
+    });
+  });
 
-  it("accepts reference_pack_ids at scene creation", async () =>
-    withTestServer(async () => {
+  it("accepts reference_pack_ids at scene creation", async () => {
+    await withTestServer(async () => {
       const pack = createPack({ unique_slug: uniqueSlug("pack"), display_name: "Cast" }, ownerId);
       const scene = await post(
         "/api/v1/scenes",
@@ -146,10 +147,11 @@ describe("reference pack attachments on creative objects", () => {
         (scene.json as { reference_pack_ids: string[] }).reference_pack_ids,
         [pack.id],
       );
-    }));
+    });
+  });
 
-  it("rejects an unknown pack with 404 and a non-array with 400", async () =>
-    withTestServer(async () => {
+  it("rejects an unknown pack with 404 and a non-array with 400", async () => {
+    await withTestServer(async () => {
       const scene = await post(
         "/api/v1/scenes",
         { project_id: projectId, name: "Opening" },
@@ -177,10 +179,11 @@ describe("reference pack attachments on creative objects", () => {
         ownerToken,
       );
       assertEquals(badEntry.status, 400);
-    }));
+    });
+  });
 
-  it("attaches and detaches packs on shots", async () =>
-    withTestServer(async () => {
+  it("attaches and detaches packs on shots", async () => {
+    await withTestServer(async () => {
       const pack = createPack({ unique_slug: uniqueSlug("pack"), display_name: "Cast" }, ownerId);
       const scene = await post(
         "/api/v1/scenes",
@@ -218,10 +221,11 @@ describe("reference pack attachments on creative objects", () => {
         ownerToken,
       );
       assertEquals(missing.status, 404);
-    }));
+    });
+  });
 
-  it("attaches and detaches packs on storyboard panels", async () =>
-    withTestServer(async () => {
+  it("attaches and detaches packs on storyboard panels", async () => {
+    await withTestServer(async () => {
       const pack = createPack({ unique_slug: uniqueSlug("pack"), display_name: "Cast" }, ownerId);
       const board = await post(
         "/api/v1/storyboards",
@@ -253,10 +257,11 @@ describe("reference pack attachments on creative objects", () => {
         (updated.json as { reference_pack_ids: string[] }).reference_pack_ids,
         [],
       );
-    }));
+    });
+  });
 
-  it("collapses duplicate pack ids in first-seen order", async () =>
-    withTestServer(async () => {
+  it("collapses duplicate pack ids in first-seen order", async () => {
+    await withTestServer(async () => {
       const packA = createPack({ unique_slug: uniqueSlug("pack"), display_name: "A" }, ownerId);
       const packB = createPack({ unique_slug: uniqueSlug("pack"), display_name: "B" }, ownerId);
       const scene = await post(
@@ -276,5 +281,6 @@ describe("reference pack attachments on creative objects", () => {
         (attached.json as { reference_pack_ids: string[] }).reference_pack_ids,
         [packB.id, packA.id],
       );
-    }));
+    });
+  });
 });
