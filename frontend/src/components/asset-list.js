@@ -301,6 +301,8 @@ export class AssetList extends MovieDemoHost(DemoHost(LitElement)) {
             <button class="btn" @click=${() => this._openPanel("upload")}>Upload</button>
             <button class="btn btn-secondary"
               @click=${() => this._openPanel("create")}>New Asset</button>
+            <button class="btn btn-secondary"
+              @click=${() => this._openPanel("packs")}>Reference packs</button>
             ${this.demoLauncher}
           </div>
         </div>
@@ -338,6 +340,16 @@ export class AssetList extends MovieDemoHost(DemoHost(LitElement)) {
                 @cancel=${() => {
                   this.panel = null;
                 }}></asset-form>
+            </div>
+          `
+          : ""}
+
+        ${this.panel === "packs"
+          ? html`
+            <div class="panel">
+              <div class="panel-title">Reference Packs</div>
+              <reference-pack-manager
+                .projectId=${this.projectId}></reference-pack-manager>
             </div>
           `
           : ""}

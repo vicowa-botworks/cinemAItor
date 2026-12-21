@@ -27,6 +27,10 @@ const BOOT_COMPONENTS = [
   "asset-list",
   "asset-generate",
   "asset-reference-picker",
+  "reference-pack-picker",
+  "reference-pack-manager",
+  "reference-pack-attach",
+  "reference-pack-select",
   "timeline-detail",
   "job-monitor",
 ];
@@ -87,6 +91,62 @@ test.describe("smoke", () => {
         { timeout: 30_000 },
       )
       .toBe(true);
+    expect(fatal).toEqual([]);
+  });
+
+  // Issue #219: "E2E smoke coverage extension if cheap: the pack picker
+  // renders on one generation surface with a stubbed API". The stub replaces
+  // the api singleton's method in the page — the same module instance the
+  // components imported (the model-refresh.spec.ts pattern) — and the Assets
+  // page's manager panel boots through the same stub.
+  test("pack picker and pack manager render on stubbed pack data", async ({ page }) => {
+    const s = state();
+    const fatal = collectFatalErrors(page);
+    await page.goto("/");
+    const login = page.locator("login-form");
+    await login.waitFor({ timeout: 30_000 });
+    await login.locator("#email").fill(s.email);
+    await login.locator("#password").fill(s.password);
+    await login.locator("form").evaluate((el) => el.requestSubmit());
+    await page.waitForFunction(
+      () =>
+        localStorage.getItem("token") !== null &&
+        window.location.hash === "#/projects",
+      undefined,
+      { timeout: 30_000 },
+    );
+
+    await page.evaluate(() => {
+      window.location.hash = "#/assets";
+    });
+    await page.locator("asset-list").waitFor({ timeout: 30_000 });
+    // Stub before the Generate panel mounts: the picker loads its list on
+    // firstUpdated, so the stub has to be in place before the click.
+    await page.evaluate(async () => {
+      const mod = (await import("/src/api.js")) as { api: Record<string, unknown> };
+      mod.api.listReferencePacks = async () => [
+        {
+          id: "pack-e2e",
+          unique_slug: "e2e_pack",
+          display_name: "E2E Pack",
+          project_id: null,
+        },
+      ];
+    });
+
+    // Generation surface: the Generate panel hosts asset-generate, whose
+    // refs block hosts the pack picker.
+    await page.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(
+      page.locator("reference-pack-picker .pack-name"),
+    ).toHaveText("E2E Pack", { timeout: 15_000 });
+
+    // Assets page: the manager panel lists the same stubbed pack.
+    await page.getByRole("button", { name: "Reference packs", exact: true }).click();
+    await expect(
+      page.locator("reference-pack-manager .pack-row .pack-name").first(),
+    ).toHaveText("E2E Pack", { timeout: 15_000 });
+
     expect(fatal).toEqual([]);
   });
 });

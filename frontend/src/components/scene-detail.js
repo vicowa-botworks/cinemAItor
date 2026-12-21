@@ -1,6 +1,8 @@
 import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
 import "./ref-input.js";
+import "./reference-pack-attach.js";
+import "./reference-pack-select.js";
 import { creativeAssetIds, forgetCreativeAssetIds } from "../creative-assets.js";
 import "./audio-dialog.js";
 import "./ai-assist-dialog.js";
@@ -318,6 +320,8 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
     assistPurpose: { state: true },
     assistInitial: { state: true },
     assistTarget: { state: true },
+    runPackId: { state: true },
+    packNames: { state: true },
   };
 
   constructor() {
@@ -340,6 +344,8 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
     this.assistPurpose = "design_scene";
     this.assistInitial = "";
     this.assistTarget = "scene";
+    this.runPackId = "";
+    this.packNames = {};
     this._sceneId = null;
     this._modelChoice = "";
     this.taskDefaults = {};
@@ -548,6 +554,25 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
                     Enhance prompt with AI
                   </button>
                 </div>
+                <div class="field">
+                  <reference-pack-attach
+                    .projectId=${s.project_id ?? null}
+                    .attached=${s.reference_pack_ids ?? []}
+                    .busy=${this.busy}
+                    @packs-change=${this._onScenePacksChange}></reference-pack-attach>
+                  <span class="hint" style="font-size:11px;color:var(--color-text-muted);">
+                    Attached packs expand into every scene/shot generation run.
+                  </span>
+                </div>
+                <div class="field">
+                  <reference-pack-select
+                    .projectId=${s.project_id ?? null}
+                    .value=${this.runPackId}
+                    .busy=${this.busy}
+                    @pack-select=${(e) => {
+                      this.runPackId = e.detail?.packId ?? "";
+                    }}></reference-pack-select>
+                </div>
                 <div class="check-row">
                   <label class="check">
                     <input type="checkbox" .checked=${this._enhancePrefs
@@ -636,7 +661,8 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
                 <div class="card-title">Audio</div>
                 ${this.showAudioGen
                   ? html`
-                    <audio-dialog .sceneId=${this._sceneId}></audio-dialog>
+                    <audio-dialog .sceneId=${this._sceneId}
+                      .projectId=${s.project_id ?? null}></audio-dialog>
                   `
                   : html`
                     <button
@@ -746,6 +772,22 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
                   .value=${String(d.notes ?? "")}
                   @input=${(e) => this._setShotField("notes", e.target.value)}>
               </div>
+              <div class="field wide">
+                ${(shot.reference_pack_ids ?? []).length === 0
+                  ? html`
+                    <div class="hint"
+                      style="font-size:12px;color:var(--color-text-muted);">
+                      ${this._inheritanceNote()}
+                    </div>
+                  `
+                  : ""}
+                <reference-pack-attach
+                  label="Own reference packs (override the scene's)"
+                  .projectId=${this.scene?.project_id ?? null}
+                  .attached=${shot.reference_pack_ids ?? []}
+                  .busy=${this.busy}
+                  @packs-change=${(e) => this._onShotPacksChange(shot, e)}></reference-pack-attach>
+              </div>
             </div>
             <div class="shot-actions">
               <button class="btn-small btn-danger" ?disabled=${this.busy}
@@ -837,6 +879,7 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
       const { scene, shots } = await api.getScene(this._sceneId);
       this.scene = scene;
       this.shots = shots;
+      this._loadPackNames();
       this._replaceClips();
       this._fetchSceneClip();
     } catch (err) {
@@ -947,6 +990,59 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
       await api.updateScene(this._sceneId, patch);
     } catch (err) {
       this.error = err.message || "Failed to save scene.";
+    }
+  }
+
+  // Pack attach/detach saves immediately (like the scene name/status); on
+  // failure this.scene stays untouched, so the chips revert by themselves.
+  async _onScenePacksChange(e) {
+    this.error = "";
+    try {
+      this.scene = await api.updateScene(this._sceneId, {
+        reference_pack_ids: e.detail?.packIds ?? [],
+      });
+    } catch (err) {
+      this.error = err.message || "Failed to save reference packs.";
+    }
+  }
+
+  // Issue #219 work item 4: a shot without packs of its own inherits the
+  // scene's attached packs (backend rule, services/creative_generation.ts) —
+  // surface that state explicitly instead of an empty selection. A shot
+  // with its own packs shows only its own (the backend inherits on the
+  // shot's packs, never mixing).
+  _inheritanceNote() {
+    const sceneIds = this.scene?.reference_pack_ids ?? [];
+    if (sceneIds.length === 0) {
+      return "No packs of its own, and the scene has none either — this run uses no packs.";
+    }
+    const names = sceneIds.map((id) => {
+      const p = this.packNames?.[id];
+      return p ? `@${p.unique_slug}` : id;
+    });
+    return `No packs of its own — runs inherit the scene's: ${names.join(", ")}`;
+  }
+
+  async _loadPackNames() {
+    try {
+      const packs = await api.listReferencePacks(
+        this.scene?.project_id ? { project: this.scene.project_id } : {},
+      );
+      this.packNames = Object.fromEntries(packs.map((p) => [p.id, p]));
+    } catch {
+      this.packNames = {};
+    }
+  }
+
+  async _onShotPacksChange(shot, e) {
+    this.error = "";
+    try {
+      const updated = await api.updateShot(this._sceneId, shot.id, {
+        reference_pack_ids: e.detail?.packIds ?? [],
+      });
+      this.shots = this.shots.map((s) => (s.id === shot.id ? updated : s));
+    } catch (err) {
+      this.error = err.message || "Failed to save shot reference packs.";
     }
   }
 
@@ -1144,6 +1240,9 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
     if (String(this._seed ?? "").trim()) {
       options.seed = String(this._seed).trim();
     }
+    // One-shot pack for this run only (D-0014); attached packs compose
+    // server-side on every run.
+    if (this.runPackId) options.pack_id = this.runPackId;
     this.busy = true;
     this.error = "";
     this.notice = null;

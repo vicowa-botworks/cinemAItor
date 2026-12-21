@@ -260,6 +260,9 @@ export function parseReferenceInputs(value: unknown): AssetReferenceInput[] | un
     if (ref.role !== undefined && ref.role !== null) {
       role = normalizeReferenceRole(ref.role, `references[${index}].role`);
     }
+    // `alias` is deliberately not read: the picker's alias rides the
+    // payload as forward-compat for the #220 label manifest (D-0018);
+    // today the roles-map key resolves from the registry alias / slug.
     return { asset_id: assetId, version_number: versionNumber, role };
   });
 }

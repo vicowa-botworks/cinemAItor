@@ -1,5 +1,6 @@
 import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
+import { MAX_REFERENCES, overflowWarning, REFERENCE_ROLES } from "../reference-packs.js";
 import {
   AUDIO_ASSET_TYPES,
   IMAGE_ASSET_TYPES,
@@ -7,15 +8,22 @@ import {
   VIDEO_ASSET_TYPES,
 } from "./asset-generation.js";
 
-export const MAX_REFERENCES = 15;
-
 /**
  * Pick existing image/video/audio assets to attach as generation references.
  * Audio assets are offered only for video-kind generation (the models that
  * accept audio references, e.g. MiniMax H3's ref_audios). Selections use the
  * ACTIVE version of each asset (the backend default).
  *
- * Events: "change" → detail.references = [{ asset_id }]
+ * Each selection carries an optional role + alias (D-0008): the chip shows
+ * the asset with a role picker and an alias field, both forwarded with the
+ * reference. The alias persists as the pack item's alias when this picker
+ * feeds the pack manager (D-0008 decision 6); on generate surfaces the
+ * payload carries it forward but the routes' parser does not read it yet —
+ * deliberate forward-compat with the #220 label manifest, not a defect
+ * (D-0018). Above MAX_REFERENCES the picker warns but never blocks
+ * (D-0008 decision 5 / D-0012 — warn-and-allow).
+ *
+ * Events: "change" → detail.references = [{ asset_id, role?, alias? }]
  */
 export class AssetReferencePicker extends LitElement {
   static styles = css`
@@ -57,6 +65,21 @@ export class AssetReferencePicker extends LitElement {
       color: var(--color-error);
     }
 
+    .chip select,
+    .chip input {
+      font-size: 11px;
+      padding: 1px 4px;
+      border: 1px solid var(--color-border);
+      border-radius: 4px;
+      background-color: var(--color-surface);
+      color: var(--color-text);
+      max-width: 130px;
+    }
+
+    .chip input {
+      width: 80px;
+    }
+
     .list {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
@@ -83,11 +106,6 @@ export class AssetReferencePicker extends LitElement {
     .row.selected {
       border-color: var(--color-primary);
       background-color: var(--color-surface-hover);
-    }
-
-    .row.disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
     }
 
     .thumb {
@@ -146,6 +164,11 @@ export class AssetReferencePicker extends LitElement {
       color: var(--color-error);
       font-size: 13px;
     }
+
+    .warning {
+      color: var(--color-warning);
+      font-size: 12px;
+    }
   `;
 
   static properties = {
@@ -166,6 +189,10 @@ export class AssetReferencePicker extends LitElement {
     this.error = "";
     this._candidates = [];
     this._thumbs = new Map();
+    // Labels for selected assets that are not in the candidate list (e.g.
+    // injected by a reference-pack expansion): id → "@slug".
+    this._labels = new Map();
+    this._labelRequests = new Set();
   }
 
   disconnectedCallback() {
@@ -219,10 +246,6 @@ export class AssetReferencePicker extends LitElement {
     return this.selected.some((r) => r.asset_id === assetId);
   }
 
-  _atLimit() {
-    return this.selected.length >= MAX_REFERENCES;
-  }
-
   async _ensureThumb(asset) {
     const cached = this._thumbs.get(asset.id);
     if (cached !== undefined) return cached;
@@ -243,15 +266,50 @@ export class AssetReferencePicker extends LitElement {
     if (this._isSelected(asset.id)) {
       this.selected = this.selected.filter((r) => r.asset_id !== asset.id);
     } else {
-      if (this._atLimit()) return;
+      // No cap block above MAX_REFERENCES — warn-and-allow (D-0012).
       this.selected = [...this.selected, { asset_id: asset.id }];
     }
+    this._emit();
+  }
+
+  // Role/alias edits on an existing selection. Empty role/alias drop the key
+  // so the emitted entry stays minimal (the backend treats absent and ""
+  // alike, but a clean payload keeps the dedupe/emit contract obvious).
+  _updateEntry(index, patch) {
+    this.selected = this.selected.map((ref, i) => {
+      if (i !== index) return ref;
+      const next = { ...ref, ...patch };
+      if (!next.role) delete next.role;
+      if (!next.alias) delete next.alias;
+      return next;
+    });
     this._emit();
   }
 
   _removeSelected(assetId) {
     this.selected = this.selected.filter((r) => r.asset_id !== assetId);
     this._emit();
+  }
+
+  // Selected assets outside the candidate list (pack-injected references)
+  // still need a readable chip label — fetch the asset once and cache.
+  updated(changed) {
+    super.updated?.(changed);
+    if (!changed.has("selected")) return;
+    for (const ref of this.selected) {
+      const id = ref?.asset_id;
+      if (!id || this._candidates.some((c) => c.id === id)) continue;
+      if (this._labels.has(id) || this._labelRequests.has(id)) continue;
+      this._labelRequests.add(id);
+      api.getAsset(id).then((asset) => {
+        this._labels.set(id, asset?.unique_slug ? `@${asset.unique_slug}` : id);
+      }).catch(() => {
+        this._labels.set(id, id);
+      }).finally(() => {
+        this._labelRequests.delete(id);
+        if (this.isConnected) this.requestUpdate();
+      });
+    }
   }
 
   _emit() {
@@ -284,9 +342,8 @@ export class AssetReferencePicker extends LitElement {
         ${this._candidates.map(
           (a) => {
             const selected = this._isSelected(a.id);
-            const disabled = !selected && this._atLimit();
             return html`
-              <div class="row ${selected ? "selected" : ""} ${disabled ? "disabled" : ""}"
+              <div class="row ${selected ? "selected" : ""}"
                 role="button"
                 aria-pressed=${selected ? "true" : "false"}
                 @click=${() => this._toggle(a)}>
@@ -311,17 +368,39 @@ export class AssetReferencePicker extends LitElement {
     `;
   }
 
+  _chipLabel(ref) {
+    const asset = this._candidates.find((c) => c.id === ref.asset_id);
+    if (asset) return `@${asset.unique_slug}`;
+    return this._labels.get(ref.asset_id) ?? ref.asset_id;
+  }
+
   render() {
+    const warning = overflowWarning(this.selected.length);
     return html`
       <div class="picker">
         ${this.selected.length
           ? html`
             <div class="chips">
-              ${this.selected.map((ref) => {
-                const asset = this._candidates.find((c) => c.id === ref.asset_id);
+              ${this.selected.map((ref, index) => {
+                // The alias input below: in the pack-manager context it
+                // persists as the pack item's alias (D-0008 decision 6); on
+                // generate surfaces the payload carries it forward but the
+                // routes' parser does not read it yet — deliberate
+                // forward-compat with #220's label manifest (D-0018).
                 return html`
                   <span class="chip" key=${ref.asset_id}>
-                    ${asset ? `@${asset.unique_slug}` : ref.asset_id}
+                    ${this._chipLabel(ref)}
+                    <select title="Reference role"
+                      .value=${ref.role ?? ""}
+                      @change=${(e) => this._updateEntry(index, { role: e.target.value })}>
+                      <option value="">(no role)</option>
+                      ${REFERENCE_ROLES.map(
+                        (role) => html`<option value=${role}>${role}</option>`,
+                      )}
+                    </select>
+                    <input type="text" title="Reference alias" placeholder="alias"
+                      .value=${ref.alias ?? ""}
+                      @input=${(e) => this._updateEntry(index, { alias: e.target.value })} />
                     <button type="button" title="Remove reference"
                       @click=${(e) => {
                         e.stopPropagation();
@@ -333,15 +412,15 @@ export class AssetReferencePicker extends LitElement {
             </div>
           `
           : ""}
+        ${warning ? html`<div class="warning">${warning}</div>` : ""}
         ${this.error ? html`<div class="error">${this.error}</div>` : ""}
         ${this.loading
           ? html`<div class="hint">Loading assets...</div>`
           : html`${this._renderRows()}`}
         <div class="hint">
-          Up to ${MAX_REFERENCES} references — the active version of each
-          asset is used.${this.kind === "video"
-            ? " Images, videos and audio are all accepted."
-            : ""}
+          The active version of each asset is used. Above ${MAX_REFERENCES}
+          references you'll be warned, but generation still runs.
+          ${this.kind === "video" ? " Images, videos and audio are all accepted." : ""}
         </div>
       </div>
     `;

@@ -20,7 +20,8 @@ import {
   VIDEO_ASSET_TYPES,
 } from "./asset-generation.js";
 import { VramGuard } from "./vram-guard.js";
-import { MAX_REFERENCES } from "./asset-reference-picker.js";
+import "./reference-pack-picker.js";
+import { expandPackIntoSelection } from "../reference-packs.js";
 
 /**
  * Prompt-based generation form for image/video assets.
@@ -429,6 +430,30 @@ export class AssetGenerate extends VramGuard(LitElement) {
     this.references = next;
   }
 
+  // The project whose packs (plus the global ones) the pack picker lists:
+  // the fixed project context when mounted inside one, else the user's
+  // scope choice on the global page.
+  _packScopeProjectId() {
+    if (this.projectId) return this.projectId;
+    return this.scope === "project" ? (this.selectedProject || null) : null;
+  }
+
+  // Pack expansion merges into the current selection by asset id — existing
+  // entries win, pack items dedupe against them and each other (first-wins);
+  // no cap enforcement here (D-0012: the selection UI warns, never blocks).
+  _onPackExpand(e) {
+    const { pack, items } = e.detail ?? {};
+    const { selection, added, skipped } = expandPackIntoSelection(
+      items,
+      this.references,
+    );
+    this.references = selection;
+    const name = pack?.display_name ?? "pack";
+    this.status = `Expanded "${name}" — ${added} reference${added === 1 ? "" : "s"} added${
+      skipped ? `, ${skipped} already selected skipped` : ""
+    }.`;
+  }
+
   // Keep the reference list in sync with the prompt's @mentions: as soon as a
   // mentioned asset resolves to an image/video reference of the current kind
   // (with an active version), it is added to the picker so the model actually
@@ -456,7 +481,6 @@ export class AssetGenerate extends VramGuard(LitElement) {
     const next = [...this.references];
     let changed = false;
     for (const id of mentionedIds) {
-      if (next.length >= MAX_REFERENCES) break;
       if (this._suppressedRefs.has(id)) continue;
       if (next.some((r) => r.asset_id === id)) continue;
       next.push({ asset_id: id });
@@ -1090,6 +1114,9 @@ export class AssetGenerate extends VramGuard(LitElement) {
           : ""}
 
         <div class="refs-block">
+          <reference-pack-picker
+            .projectId=${this._packScopeProjectId()}
+            @pack-expand=${this._onPackExpand}></reference-pack-picker>
           <label>Reference assets (optional)</label>
           <asset-reference-picker
             .kind=${kind}

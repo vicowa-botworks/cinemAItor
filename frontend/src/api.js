@@ -639,6 +639,57 @@ class ApiClient {
     });
   }
 
+  // --- v1 reference packs (D-0008: global + project-scoped asset packs) ---
+
+  listReferencePacks(filter = {}) {
+    return this.request(`/reference-packs${this._query(filter)}`);
+  }
+
+  createReferencePack(data) {
+    return this.request("/reference-packs", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  getReferencePack(id) {
+    return this.request(`/reference-packs/${encodeURIComponent(id)}`);
+  }
+
+  updateReferencePack(id, data) {
+    return this.request(`/reference-packs/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+  }
+
+  deleteReferencePack(id) {
+    return this.request(`/reference-packs/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  addReferencePackItem(packId, data) {
+    return this.request(
+      `/reference-packs/${encodeURIComponent(packId)}/items`,
+      { method: "POST", body: JSON.stringify(data) },
+    );
+  }
+
+  reorderReferencePackItem(packId, itemId, position) {
+    return this.request(
+      `/reference-packs/${encodeURIComponent(packId)}/items/${encodeURIComponent(itemId)}`,
+      { method: "PATCH", body: JSON.stringify({ position }) },
+    );
+  }
+
+  removeReferencePackItem(packId, itemId) {
+    return this.request(
+      `/reference-packs/${encodeURIComponent(packId)}/items/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" },
+    );
+  }
+
   // --- v1 models ---
 
   listModels(filter = {}) {
