@@ -65,6 +65,40 @@
   failed, frontend 96 passed (594 steps) / 0 failed. CI's 7 checks (incl. E2E Smoke, which runs the
   new stub test) gate the merge.
 
+## Review response (2026-12-21 — two CHANGES_REQUESTED reviews at e7079d7)
+
+Answered with ten commits `30d46e0..d966152` (branch head at time of writing); every review claim
+was re-verified against live code before fixing. Full write-up in the PR comment
+(`issuecomment-7917244502`).
+
+- Role vocabulary fixed to the backend contract (`30d46e0`): `REFERENCE_ROLES` now mirrors
+  `normalizeReferenceRole` verbatim
+  (`subject, character, item, outfit, location, style, reference,
+  motion, video, audio`); the unit
+  test's vocabulary assertion and its fixtures moved with it. No decision entry — mandated by the
+  ticket's work item 1.
+- **D-0015** (`d99afde`): reorder reloads the pack detail through `_loadDetail` — the reorder PATCH
+  returns bare rows without the asset join, and assigning them stripped every open item row of its
+  thumbnail, slug and display name. API contract untouched.
+- **D-0016** (`31890ca`): a chip whose pack id is missing from a settled readable list renders as a
+  detachable "unavailable" chip; detaching clears every unavailable id in one packs-change event —
+  the only guaranteed exit, since `validatePackAttachments` 404s the whole id list while any stale
+  id remains. Manager delete confirmation warns about attached objects. Backend cleanup-on-delete
+  filed as follow-up **#226**.
+- **D-0017** (`5a9df32`): a failed `_addItems` batch intersects the draft with the refreshed pack
+  detail, so a retry re-POSTs only what failed or never landed; a failed refresh keeps the draft.
+- **D-0018** (`bba7de1`): the picker alias is documented as deliberate #220 forward-compat at the
+  input site and at `parseReferenceInputs`' discard point. No behaviour change.
+- `d966152` (style): the review fixes' per-file `deno fmt` runs formatted at the default width 80
+  instead of the repo's `lineWidth: 100`; repaired with the bare root-level fmt (the command CI's
+  Format Check mirrors) and `asset_generation.ts` restored to base plus its single comment.
+- Gate re-run green at `d966152`: lint + check + fmt clean (393 files), backend 123 passed (905
+  steps), frontend 96 passed (594 steps), 0 failed.
+- State at time of writing: pushed via the broker (audit `29487ff6b30d`, read-back `d966152` ==
+  local HEAD), review response posted as a PR comment and read back, both reviews still
+  `CHANGES_REQUESTED` at `e7079d7` pending re-review — re-asking is the supervisor's path, not the
+  unit's. Merge stays with the supervisor.
+
 ## What this branch did not deliver / what is still owed
 
 - Label-manifest compilation + LLM assist integration (#220); derived-media cache, bundle
