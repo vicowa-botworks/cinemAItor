@@ -92,9 +92,7 @@ export function resolveAspectRatio(value: unknown): string | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value !== "string" || !ASPECT_RATIO_RE.test(value)) {
     throw badRequest(
-      `aspect_ratio must be a "w:h" ratio like "16:9" (got ${
-        JSON.stringify(value)
-      })`,
+      `aspect_ratio must be a "w:h" ratio like "16:9" (got ${JSON.stringify(value)})`,
     );
   }
   return value.trim();
@@ -104,9 +102,7 @@ export function resolveResolution(value: unknown): number | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (typeof value !== "number" || !Number.isInteger(value)) {
     throw badRequest(
-      `resolution must be an integer number of pixels (got ${
-        JSON.stringify(value)
-      })`,
+      `resolution must be an integer number of pixels (got ${JSON.stringify(value)})`,
     );
   }
   if (value < MIN_IMAGE_EDGE || value > MAX_IMAGE_EDGE) {
@@ -192,9 +188,7 @@ export interface AssetGenerateResult {
 
 function requireKind(kind: unknown): AssetGenerationKind {
   if (kind !== "image" && kind !== "video") {
-    throw badRequest(
-      `kind must be one of: ${ASSET_GENERATION_KINDS.join(", ")}`,
-    );
+    throw badRequest(`kind must be one of: ${ASSET_GENERATION_KINDS.join(", ")}`);
   }
   return kind;
 }
@@ -229,9 +223,7 @@ export function resolveDevice(value: unknown): GenerationDevice | undefined {
 export function resolveProfile(value: unknown): GenerationProfile | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   if (value !== "draft" && value !== "production") {
-    throw badRequest(
-      `profile must be one of: ${GENERATION_PROFILES.join(", ")}`,
-    );
+    throw badRequest(`profile must be one of: ${GENERATION_PROFILES.join(", ")}`);
   }
   return value;
 }
@@ -244,9 +236,7 @@ export function resolveProfile(value: unknown): GenerationProfile | undefined {
  * decision 5 replaced the old 15-item limit with a warn-and-allow rule (a
  * reference pack may carry more references than the limit).
  */
-export function parseReferenceInputs(
-  value: unknown,
-): AssetReferenceInput[] | undefined {
+export function parseReferenceInputs(value: unknown): AssetReferenceInput[] | undefined {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw badRequest("references must be an array");
   return value.map((entry, index) => {
@@ -262,9 +252,7 @@ export function parseReferenceInputs(
         typeof ref.version_number !== "number" ||
         !Number.isInteger(ref.version_number) || ref.version_number < 1
       ) {
-        throw badRequest(
-          `references[${index}].version_number must be a positive integer`,
-        );
+        throw badRequest(`references[${index}].version_number must be a positive integer`);
       }
       versionNumber = ref.version_number;
     }
@@ -320,9 +308,7 @@ function resolveReference(
   userId: number,
   reference: AssetReferenceInput,
 ): ResolvedReference {
-  const assetId = typeof reference?.asset_id === "string"
-    ? reference.asset_id
-    : "";
+  const assetId = typeof reference?.asset_id === "string" ? reference.asset_id : "";
   if (!assetId) throw badRequest("references[].asset_id is required");
   const role = reference.role == null
     ? null
@@ -351,10 +337,7 @@ function resolveReference(
     );
   }
   const kind = mediaKindForMime(version.mime_type);
-  if (
-    kind === null &&
-    !(version.mime_type ?? "").toLowerCase().startsWith("audio/")
-  ) {
+  if (kind === null && !(version.mime_type ?? "").toLowerCase().startsWith("audio/")) {
     throw badRequest(
       `Reference '${asset.unique_slug}' v${versionNumber} is not an image, video, or audio file`,
     );
@@ -379,8 +362,7 @@ function isSkippedReference(
   versionNumber: number,
 ): boolean {
   return !!skip && skip.asset_id === assetId &&
-    (skip.version_number === undefined ||
-      skip.version_number === versionNumber);
+    (skip.version_number === undefined || skip.version_number === versionNumber);
 }
 
 function resolveReferences(
@@ -393,9 +375,7 @@ function resolveReferences(
   for (const reference of references ?? []) {
     const input = resolveReference(userId, reference);
     const key = `${input.asset_id}:${input.version_number}`;
-    if (isSkippedReference(skip, input.asset_id, input.version_number)) {
-      continue;
-    }
+    if (isSkippedReference(skip, input.asset_id, input.version_number)) continue;
     if (seen.has(key)) continue;
     seen.add(key);
     inputs.push(input);
@@ -465,9 +445,7 @@ export function expandReferencePacks(
         continue;
       }
       const kind = mediaKindForMime(version.mime_type);
-      const isAudio = (version.mime_type ?? "").toLowerCase().startsWith(
-        "audio/",
-      );
+      const isAudio = (version.mime_type ?? "").toLowerCase().startsWith("audio/");
       if (kind === null && !isAudio) {
         warnings.push(
           `Reference pack '${pack.unique_slug}' item '${item.asset_slug}' ` +
@@ -540,9 +518,7 @@ export function composeGenerationReferences(
   const inputs: ComposedReference[] = [];
   const seenAssets = new Set<string>();
   for (const reference of resolved) {
-    if (
-      isSkippedReference(skip, reference.asset_id, reference.version_number)
-    ) continue;
+    if (isSkippedReference(skip, reference.asset_id, reference.version_number)) continue;
     if (seenAssets.has(reference.asset_id)) continue;
     const asset = getAssetById(reference.asset_id);
     // Resolution verified the asset + version; only a concurrent change can
@@ -551,9 +527,7 @@ export function composeGenerationReferences(
     const version = getAssetVersionByNumber(asset.id, reference.version_number);
     if (!version) continue;
     const kind = mediaKindForMime(version.mime_type);
-    const isAudio = (version.mime_type ?? "").toLowerCase().startsWith(
-      "audio/",
-    );
+    const isAudio = (version.mime_type ?? "").toLowerCase().startsWith("audio/");
     const aliases = listAliases(asset.id);
     seenAssets.add(asset.id);
     inputs.push({
@@ -584,11 +558,7 @@ export function composeGenerationReferences(
   return { inputs, warnings: packs.warnings };
 }
 
-const ROLE_GROUP_RANK: Record<string, number> = {
-  image: 0,
-  video: 1,
-  audio: 2,
-};
+const ROLE_GROUP_RANK: Record<string, number> = { image: 0, video: 1, audio: 2 };
 
 function roleGroupRank(input: { media_kind: string | null }): number {
   if (!input.media_kind) return 3;
@@ -626,17 +596,13 @@ function enqueueGeneration(
   resolution: number | undefined,
   referenceRoles?: Record<string, string>,
 ): Omit<AssetGenerateResult, "warnings"> {
-  const taskType = inputs.length > 0
-    ? KIND_TASK_TYPES[kind].input
-    : KIND_TASK_TYPES[kind].text;
+  const taskType = inputs.length > 0 ? KIND_TASK_TYPES[kind].input : KIND_TASK_TYPES[kind].text;
   const model = pickModel(taskType, modelId, target.project_id);
   // Output size (image kind only): concrete width/height from the aspect ratio
   // + base edge. The runner exposes these to the model (RUNNER_WIDTH/RUNNER_
   // HEIGHT env, {width}/{height} CLI args, {{width}}/{{height}} ComfyUI slots).
   // "auto" (both unset) omits them so the model's own settings decide.
-  const size = kind === "image"
-    ? computeImageSize(aspectRatio, resolution)
-    : undefined;
+  const size = kind === "image" ? computeImageSize(aspectRatio, resolution) : undefined;
   const job = createJob(userId, {
     job_type: taskType,
     model_id: model.id,
@@ -668,12 +634,7 @@ function enqueueGeneration(
       ? { reference_roles: referenceRoles }
       : {}),
   });
-  return {
-    job_id: job.id,
-    job_type: taskType,
-    asset_id: target.asset_id,
-    model_id: model.id,
-  };
+  return { job_id: job.id, job_type: taskType, asset_id: target.asset_id, model_id: model.id };
 }
 
 /** Create a fresh asset and enqueue a prompt-based generation job for it. */
@@ -683,9 +644,7 @@ export function generateNewAsset(
 ): AssetGenerateResult {
   const kind = requireKind(options.kind);
   const prompt = requirePrompt(options.prompt);
-  const slug = typeof options.unique_slug === "string"
-    ? options.unique_slug.trim()
-    : "";
+  const slug = typeof options.unique_slug === "string" ? options.unique_slug.trim() : "";
   if (!SLUG_RE.test(slug)) {
     throw badRequest(
       `unique_slug must match ${SLUG_RE} (lowercase letters, digits, underscore; max 64)`,
@@ -700,9 +659,7 @@ export function generateNewAsset(
   let projectId: string | undefined;
   if (scope === "project") {
     if (!options.project_id) {
-      throw badRequest(
-        "project_id is required when library_scope is 'project'",
-      );
+      throw badRequest("project_id is required when library_scope is 'project'");
     }
     const project = getProjectAccessible(options.project_id, userId, "write");
     if (!project) throw notFound("Project not found");
@@ -738,10 +695,7 @@ export function generateNewAsset(
       options.model_id,
       options.seed,
       candidates,
-      composition.inputs.map(({ asset_id, version_number }) => ({
-        asset_id,
-        version_number,
-      })),
+      composition.inputs.map(({ asset_id, version_number }) => ({ asset_id, version_number })),
       { asset_id: asset.id, project_id: projectId ?? null },
       resolveDevice(options.device),
       resolveProfile(options.profile),
@@ -771,9 +725,7 @@ export function generateIntoAsset(
   const typeCompatible = kind === "image"
     ? IMAGE_ASSET_TYPES.has(asset.asset_type)
     : VIDEO_ASSET_TYPES.has(asset.asset_type);
-  const activeKind = activeVersion
-    ? mediaKindForMime(activeVersion.mime_type)
-    : null;
+  const activeKind = activeVersion ? mediaKindForMime(activeVersion.mime_type) : null;
   if (!typeCompatible && activeKind !== kind) {
     throw badRequest(
       `kind '${kind}' is not compatible with asset type '${asset.asset_type}'`,
@@ -811,10 +763,7 @@ export function generateIntoAsset(
         version_number,
       })),
     ]
-    : composition.inputs.map(({ asset_id, version_number }) => ({
-      asset_id,
-      version_number,
-    }));
+    : composition.inputs.map(({ asset_id, version_number }) => ({ asset_id, version_number }));
 
   const candidates = resolveCandidateCount(options.candidates);
   return {

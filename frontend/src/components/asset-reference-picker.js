@@ -1,10 +1,6 @@
 import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
-import {
-  MAX_REFERENCES,
-  overflowWarning,
-  REFERENCE_ROLES,
-} from "../reference-packs.js";
+import { MAX_REFERENCES, overflowWarning, REFERENCE_ROLES } from "../reference-packs.js";
 import {
   AUDIO_ASSET_TYPES,
   IMAGE_ASSET_TYPES,
@@ -396,8 +392,7 @@ export class AssetReferencePicker extends LitElement {
                     ${this._chipLabel(ref)}
                     <select title="Reference role"
                       .value=${ref.role ?? ""}
-                      @change=${(e) =>
-                        this._updateEntry(index, { role: e.target.value })}>
+                      @change=${(e) => this._updateEntry(index, { role: e.target.value })}>
                       <option value="">(no role)</option>
                       ${REFERENCE_ROLES.map(
                         (role) => html`<option value=${role}>${role}</option>`,
@@ -405,8 +400,7 @@ export class AssetReferencePicker extends LitElement {
                     </select>
                     <input type="text" title="Reference alias" placeholder="alias"
                       .value=${ref.alias ?? ""}
-                      @input=${(e) =>
-                        this._updateEntry(index, { alias: e.target.value })} />
+                      @input=${(e) => this._updateEntry(index, { alias: e.target.value })} />
                     <button type="button" title="Remove reference"
                       @click=${(e) => {
                         e.stopPropagation();
@@ -426,9 +420,7 @@ export class AssetReferencePicker extends LitElement {
         <div class="hint">
           The active version of each asset is used. Above ${MAX_REFERENCES}
           references you'll be warned, but generation still runs.
-          ${this.kind === "video"
-            ? " Images, videos and audio are all accepted."
-            : ""}
+          ${this.kind === "video" ? " Images, videos and audio are all accepted." : ""}
         </div>
       </div>
     `;

@@ -244,9 +244,7 @@ export class ReferencePackAttach extends LitElement {
   render() {
     const attached = this.attached ?? [];
     const settled = this._packsSettled();
-    const unavailableCount = settled
-      ? attached.filter((id) => !this._packById(id)).length
-      : 0;
+    const unavailableCount = settled ? attached.filter((id) => !this._packById(id)).length : 0;
     return html`
       <div class="attach">
         <div class="attach-label">${this.label}</div>
@@ -302,12 +300,8 @@ export class ReferencePackAttach extends LitElement {
                 <div class="pack-row">
                   <span class="pack-name">${pack.display_name}</span>
                   <span class="pack-slug">@${pack.unique_slug}</span>
-                  <span class="scope-chip">${pack.project_id
-                    ? "project"
-                    : "global"}</span>
-                  <button type="button" class="btn-small ${isAttached
-                    ? "btn-attached"
-                    : ""}"
+                  <span class="scope-chip">${pack.project_id ? "project" : "global"}</span>
+                  <button type="button" class="btn-small ${isAttached ? "btn-attached" : ""}"
                     ?disabled=${this.busy}
                     @click=${() => this._togglePack(pack)}>
                     ${isAttached ? "Detach" : "Attach"}

@@ -681,9 +681,7 @@ export class ReferencePackManager extends LitElement {
                 <span>@${asset.unique_slug ?? item.asset_id}</span>
                 <span class="hint">${asset.display_name ?? ""}</span>
                 <span class="item-role">${item.role}</span>
-                ${item.alias
-                  ? html`<span class="item-alias">alias: ${item.alias}</span>`
-                  : ""}
+                ${item.alias ? html`<span class="item-alias">alias: ${item.alias}</span>` : ""}
                 <span class="pack-actions">
                   <button class="btn btn-secondary btn-small" title="Move up"
                     ?disabled=${this.busy || index === 0}
@@ -707,9 +705,7 @@ export class ReferencePackManager extends LitElement {
               ? "Set a role for every asset — pack items require one"
               : ""}
             @click=${this._addItems}>
-            ${this.addingItems
-              ? "Adding..."
-              : `Add ${this.itemDraft.length} to pack`}
+            ${this.addingItems ? "Adding..." : `Add ${this.itemDraft.length} to pack`}
           </button>
         </div>
         ${this._draftMissingRole && this.itemDraft.length > 0
@@ -731,9 +727,7 @@ export class ReferencePackManager extends LitElement {
             <span class="manager-count">
               ${this.loading
                 ? "Loading packs..."
-                : `${this.packs.length} reference pack${
-                  this.packs.length === 1 ? "" : "s"
-                }`}
+                : `${this.packs.length} reference pack${this.packs.length === 1 ? "" : "s"}`}
             </span>
           </div>
           <button class="btn" @click=${this._startCreate}>New pack</button>
@@ -755,9 +749,7 @@ export class ReferencePackManager extends LitElement {
                 <div class="pack-row">
                   <span class="pack-name">${pack.display_name}</span>
                   <span class="pack-slug">@${pack.unique_slug}</span>
-                  <span class="chip">${pack.project_id
-                    ? "project"
-                    : "global"}</span>
+                  <span class="chip">${pack.project_id ? "project" : "global"}</span>
                   ${pack.description
                     ? html`<span class="pack-desc">${pack.description}</span>`
                     : ""}
