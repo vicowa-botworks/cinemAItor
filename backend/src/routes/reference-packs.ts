@@ -273,9 +273,10 @@ export const openApiOps: Record<string, OperationMeta> = {
   "DELETE /api/v1/reference-packs/{id}": {
     summary: "Delete a reference pack",
     description: "Requires admin rank: project admin for project packs, " +
-      "creator or admin for global packs. Its items are removed with it; " +
-      "creative objects referencing the pack keep their (now dangling) " +
-      "attachment ids, reported by the dependency audit.",
+      "creator or admin for global packs. Its items are removed with it, and " +
+      "every scene, shot, and storyboard panel that attaches the pack is " +
+      "detached from it in the same transaction (issue #226) — no dangling " +
+      "attachment ids are left behind.",
     responses: {
       200: {
         description: "Deletion confirmation",

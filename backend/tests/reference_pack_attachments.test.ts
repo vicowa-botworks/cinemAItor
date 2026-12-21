@@ -283,4 +283,76 @@ describe("reference pack attachments on creative objects", () => {
       );
     });
   });
+
+  it("deleting a pack detaches it from scenes, shots and panels (issue #226)", async () => {
+    await withTestServer(async () => {
+      const packA = createPack({ unique_slug: uniqueSlug("pack"), display_name: "A" }, ownerId);
+      const packB = createPack({ unique_slug: uniqueSlug("pack"), display_name: "B" }, ownerId);
+
+      const scene = await post(
+        "/api/v1/scenes",
+        { project_id: projectId, name: "Opening", reference_pack_ids: [packA.id, packB.id] },
+        ownerToken,
+      );
+      assertEquals(scene.status, 201);
+      const sceneId = (scene.json as { id: string }).id;
+
+      const shot = await post(
+        `/api/v1/scenes/${sceneId}/shots`,
+        { shot_order: 1, reference_pack_ids: [packA.id] },
+        ownerToken,
+      );
+      assertEquals(shot.status, 201);
+      const shotId = (shot.json as { id: string }).id;
+
+      const board = await post(
+        "/api/v1/storyboards",
+        { project_id: projectId, name: "Act 1" },
+        ownerToken,
+      );
+      assertEquals(board.status, 201);
+      const boardId = (board.json as { id: string }).id;
+
+      const panel = await post(
+        `/api/v1/storyboards/${boardId}/panels`,
+        { panel_order: 1, reference_pack_ids: [packA.id] },
+        ownerToken,
+      );
+      assertEquals(panel.status, 201);
+      const panelId = (panel.json as { id: string }).id;
+
+      const del = await req(
+        "DELETE",
+        `/api/v1/reference-packs/${packA.id}`,
+        undefined,
+        ownerToken,
+      );
+      assertEquals(del.status, 200);
+
+      // The scene keeps B and loses A; the shot and the panel lose their
+      // only pack — no dangling id survives the delete (issue #226, D-0023).
+      const read = await get(`/api/v1/scenes/${sceneId}`, ownerToken);
+      assertEquals(read.status, 200);
+      const body = read.json as {
+        scene: { reference_pack_ids: string[] };
+        shots: { id: string; reference_pack_ids: string[] }[];
+      };
+      assertEquals(body.scene.reference_pack_ids, [packB.id]);
+      assertEquals(body.shots.find((s) => s.id === shotId)?.reference_pack_ids, []);
+
+      const panels = await get(`/api/v1/storyboards/${boardId}/panels`, ownerToken);
+      assertEquals(panels.status, 200);
+      const panelList = panels.json as unknown as { id: string; reference_pack_ids: string[] }[];
+      assertEquals(panelList.find((p) => p.id === panelId)?.reference_pack_ids, []);
+
+      // The repaired scene list saves cleanly through the normal path —
+      // before the fix the stale id made every such save 404.
+      const resave = await patch(
+        `/api/v1/scenes/${sceneId}`,
+        { reference_pack_ids: [packB.id] },
+        ownerToken,
+      );
+      assertEquals(resave.status, 200);
+    });
+  });
 });
