@@ -20,7 +20,6 @@ import {
   VIDEO_ASSET_TYPES,
 } from "./asset-generation.js";
 import { VramGuard } from "./vram-guard.js";
-import { MAX_REFERENCES } from "./asset-reference-picker.js";
 
 /**
  * Prompt-based generation form for image/video assets.
@@ -456,7 +455,6 @@ export class AssetGenerate extends VramGuard(LitElement) {
     const next = [...this.references];
     let changed = false;
     for (const id of mentionedIds) {
-      if (next.length >= MAX_REFERENCES) break;
       if (this._suppressedRefs.has(id)) continue;
       if (next.some((r) => r.asset_id === id)) continue;
       next.push({ asset_id: id });
