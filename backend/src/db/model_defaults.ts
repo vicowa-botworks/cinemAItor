@@ -106,7 +106,7 @@ export function setTaskTypeDefault(
   return { task_type: canonical, model_id: model.id };
 }
 
-/** Drop every default held by a model being removed (FKs are off in this app). */
+/** Drop every default held by a model being removed (no FK on model_id, so rows would dangle). */
 export function clearTaskTypeDefaultsForModel(modelId: string): void {
   const db = getDb();
   db.prepare("DELETE FROM task_type_defaults WHERE model_id = ?").run(modelId);
