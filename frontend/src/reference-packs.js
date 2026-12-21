@@ -10,21 +10,23 @@
  */
 
 /**
- * The canonical role vocabulary, mirroring the backend's REFERENCE_ROLES.
- * A pack item's role is always one of these (the backend validates on add);
- * an ad-hoc picker entry may carry none.
+ * The canonical role vocabulary, mirroring the backend's REFERENCE_ROLES
+ * (backend/src/db/reference_packs.ts — the single source of truth; every
+ * write boundary validates against it and 400s on anything else). A pack
+ * item's role is always one of these (the backend validates on add); an
+ * ad-hoc picker entry may carry none.
  */
 export const REFERENCE_ROLES = Object.freeze([
+  "subject",
+  "character",
+  "item",
+  "outfit",
+  "location",
   "style",
-  "pose",
-  "depth",
-  "camera",
-  "character_reference",
-  "motion_reference",
-  "background_plate",
-  "lighting_reference",
-  "composition_reference",
-  "first_frame",
+  "reference",
+  "motion",
+  "video",
+  "audio",
 ]);
 
 /**

@@ -11,16 +11,16 @@ import {
 describe("REFERENCE_ROLES", () => {
   it("mirrors the backend vocabulary exactly", () => {
     assertEquals(REFERENCE_ROLES, [
+      "subject",
+      "character",
+      "item",
+      "outfit",
+      "location",
       "style",
-      "pose",
-      "depth",
-      "camera",
-      "character_reference",
-      "motion_reference",
-      "background_plate",
-      "lighting_reference",
-      "composition_reference",
-      "first_frame",
+      "reference",
+      "motion",
+      "video",
+      "audio",
     ]);
   });
 });
@@ -38,10 +38,10 @@ describe("packItemToReference", () => {
   it("omits an empty alias so the entry stays minimal", () => {
     const ref = packItemToReference({
       asset_id: "a1",
-      role: "pose",
+      role: "character",
       alias: "",
     });
-    assertEquals(ref, { asset_id: "a1", role: "pose" });
+    assertEquals(ref, { asset_id: "a1", role: "character" });
     assertEquals("alias" in ref, false);
   });
 });
@@ -51,7 +51,7 @@ describe("expandPackIntoSelection", () => {
     const { selection, added, skipped } = expandPackIntoSelection(
       [
         { asset_id: "a1", role: "style", alias: null },
-        { asset_id: "a2", role: "pose", alias: "x" },
+        { asset_id: "a2", role: "character", alias: "x" },
       ],
       [],
     );
@@ -59,17 +59,17 @@ describe("expandPackIntoSelection", () => {
     assertEquals(skipped, 0);
     assertEquals(selection, [
       { asset_id: "a1", role: "style" },
-      { asset_id: "a2", role: "pose", alias: "x" },
+      { asset_id: "a2", role: "character", alias: "x" },
     ]);
   });
 
   it("leaves the existing selection untouched and does not mutate it", () => {
-    const existing = [{ asset_id: "a1", role: "camera" }];
+    const existing = [{ asset_id: "a1", role: "subject" }];
     const { selection } = expandPackIntoSelection(
-      [{ asset_id: "a2", role: "depth" }],
+      [{ asset_id: "a2", role: "item" }],
       existing,
     );
-    assertEquals(existing, [{ asset_id: "a1", role: "camera" }]);
+    assertEquals(existing, [{ asset_id: "a1", role: "subject" }]);
     assertEquals(selection.length, 2);
   });
 
@@ -77,8 +77,8 @@ describe("expandPackIntoSelection", () => {
     const existing = [{ asset_id: "a1", role: "style" }];
     const { selection, added, skipped } = expandPackIntoSelection(
       [
-        { asset_id: "a1", role: "pose", alias: "dup-of-existing" },
-        { asset_id: "a2", role: "depth" },
+        { asset_id: "a1", role: "character", alias: "dup-of-existing" },
+        { asset_id: "a2", role: "item" },
       ],
       existing,
     );
@@ -86,15 +86,15 @@ describe("expandPackIntoSelection", () => {
     assertEquals(skipped, 1);
     // The existing entry keeps its role/alias — the pack never overwrites.
     assertEquals(selection[0], { asset_id: "a1", role: "style" });
-    assertEquals(selection[1], { asset_id: "a2", role: "depth" });
+    assertEquals(selection[1], { asset_id: "a2", role: "item" });
   });
 
   it("dedupes within the pack items themselves (first wins)", () => {
     const { selection, added, skipped } = expandPackIntoSelection(
       [
         { asset_id: "a1", role: "style" },
-        { asset_id: "a1", role: "pose", alias: "later" },
-        { asset_id: "a2", role: "depth" },
+        { asset_id: "a1", role: "character", alias: "later" },
+        { asset_id: "a2", role: "item" },
       ],
       [],
     );
