@@ -61,3 +61,38 @@
 - Out of scope, noted for reviewers: the FK-measurement finding contradicts `deleteModel`'s "FK
   enforcement is off" comment — correcting that comment is left out of this PR to keep it to the
   reported defect.
+
+## 2026-12-21 second tick — review response on PR #229 (supersedes the head/gate claims above)
+
+- Review (hermesvicowa, filed at `28b039b`): one blocker — CI Format Check red at head. The "fmt 402
+  files clean" gate claim above was stale (fmt ran before the docs commit landed); reproduced with
+  the CI-pinned deno 2.9.5: "Found 2 not formatted files in 404 files" — `DECISIONS/D-0023.md` +
+  `NEXT/issue-226.md` (rewrap at lineWidth 100 + missing trailing newlines). Fixed in `b75cf86`.
+- Non-blocking note 1 (post-commit error masking in `deletePack`) — verified by reading the code and
+  measured through the real driver (scratch probes, deno 2.9.5 + @db/sqlite 0.13.0): a throwing
+  statement after COMMIT inside the try makes the catch's ROLLBACK raise "cannot rollback - no
+  transaction is active" over the real error, on an already-committed delete. Fixed per D-0024
+  (tie-break 6 — every other transaction block ends the try with COMMIT and guards no ROLLBACK):
+  `logAudit` moved outside the guarded block, commit `75387a0`. Correction to the review note: BEGIN
+  sits outside the try, so a failing BEGIN propagates cleanly — no masking there.
+- Non-blocking note 2 (stale "FK enforcement is off" comments) — filed as issue #230 with a
+  re-measured probe (PRAGMA foreign_keys → 1, ON DELETE CASCADE fires) and the exhaustive grep of
+  stale sites (5 live + 2 inside applied migrations); left out of this PR per its scope note.
+- Gate re-run at `75387a0`: lint clean (backend 190 files + eslint), check backend+frontend clean,
+  fmt --check clean (405 files), backend 124 passed (923 steps) / frontend 98 passed (611 steps), 0
+  failed. CI at `75387a0` (run 50875518884): all 7 checks SUCCESS — the Format Check blocker is
+  green on CI, not just locally.
+- Review state after the push: the standing review still reads CHANGES_REQUESTED against `28b039b`
+  (the push did not dismiss it); head is newer and the review's fix instruction is done. The
+  re-check is the reviewer's own ("I'll re-check the new head"); the re-request belongs to the
+  supervisor, not this unit.
+- PR body could not be rewritten: `gh issue edit 229 --body-file` exits 2 ("the issue-edit verb adds
+  one label: pass --add-label") and the shim's dispatch maps `issue edit` to `issue-add-label` only;
+  `gh api` has no body-PATCH mapping either. The factory skill's `gh issue edit --body-file` route
+  (recorded as verified on #269) no longer holds against the current broker shim — a harness-side
+  defect, reported for a human here, not patched from the unit. The correction rides the
+  review-response comment instead: pull/229#issuecomment-7923365902.
+- Commits added this tick: 49a3e62 (checkpoint, pre-D-0024), b75cf86 (fmt), 75387a0 (fix +
+  `DECISIONS/D-0024.md`, `Decision: D-0024`), plus this docs commit. Decision id allocated through
+  the harness allocator with the worktree as cwd and re-read after `git fetch` (twice, no
+  competitor).
