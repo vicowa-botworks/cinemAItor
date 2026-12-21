@@ -103,11 +103,14 @@ export function savePrefs(storage, surface, prefs) {
  * fails — callers fall back to the raw prompt so generation is never blocked.
  *
  * modelId: an explicit persisted choice (validated against the live model
- * list); autoSkill: also auto-pick a matching skill via pickEnhanceSkill.
+ * list); autoSkill: also auto-pick a matching skill via pickEnhanceSkill;
+ * references: the picker's role-tagged selection, carried into the assist for
+ * the label manifest (D-0020) — the server gates the manifest on the model's
+ * reference guide, so passing it is always safe.
  */
 export async function runEnhance(
   api,
-  { text, taskType, modelId = "", autoSkill = false },
+  { text, taskType, modelId = "", autoSkill = false, references },
 ) {
   if (typeof text !== "string" || !text.trim()) return null;
   let models = [];
@@ -143,6 +146,7 @@ export async function runEnhance(
       context: text,
       modelId: model.id,
       skillId,
+      references,
     });
     const response = await api.assistLlm(request);
     const content = typeof response?.content === "string" ? response.content.trim() : "";

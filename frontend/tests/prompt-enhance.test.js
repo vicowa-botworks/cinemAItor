@@ -269,6 +269,31 @@ describe("runEnhance", () => {
     assertEquals(api.calls.listSkills.length, 0);
   });
 
+  it("carries the picker references into the assist request", async () => {
+    const api = fakeApi({ models: [MM], content: "Refined" });
+    const references = [
+      { asset_id: "a1", role: "character", alias: "Mai" },
+      { asset_id: "a2" },
+    ];
+    await runEnhance(api, {
+      text: "a ship",
+      taskType: "text_to_video",
+      references,
+    });
+    // The selection rides verbatim — the server filters the role-tagged
+    // entries and gates the manifest on the model's guide (D-0020).
+    assertEquals(api.calls.assistLlm[0].references, references);
+  });
+
+  it("omits references when the caller passes none", async () => {
+    const api = fakeApi({ models: [MM], content: "Refined" });
+    await runEnhance(api, { text: "a ship", taskType: "text_to_video" });
+    assertEquals(
+      Object.prototype.hasOwnProperty.call(api.calls.assistLlm[0], "references"),
+      false,
+    );
+  });
+
   it("honors an explicit model id when it is in the enabled list", async () => {
     const api = fakeApi({ models: [FLUX, MM] });
     await runEnhance(api, {

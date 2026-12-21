@@ -35,6 +35,8 @@ import {
 } from "@cinemaItor/services/llm_assist.ts";
 import { getModel } from "@cinemaItor/db/models.ts";
 import { getSkill } from "@cinemaItor/db/skills.ts";
+import { composeGenerationReferences } from "@cinemaItor/services/asset_generation.ts";
+import { compileReferenceManifest } from "@cinemaItor/services/reference_compilation.ts";
 import {
   deleteConversation,
   getConversation,
@@ -283,6 +285,109 @@ async function handleChat(ctx: Context): Promise<void> {
 // Assist
 // ---------------------------------------------------------------------------
 
+/**
+ * One entry of the assist request's `references` field (issue #220): the
+ * picker's role-tagged selection, carried for the label manifest (D-0020).
+ * The alias is the D-0018 forward-compat carry the generation routes drop —
+ * it names the manifest entry here, taking precedence over the registry alias.
+ */
+interface AssistReferenceInput {
+  asset_id: string;
+  role?: string;
+  alias?: string;
+  version_number?: number;
+}
+
+/**
+ * Seeded reference-guide skills whose label taxonomy the manifest implements
+ * (D-0020). A new seeded guide joins this registry when it is added.
+ */
+const REFERENCE_GUIDE_SKILL_IDS = ["sys-minimax-h3-reference"];
+
+/** True when an enabled reference-guide skill is scoped to the model. */
+function modelHasReferenceGuide(modelId: string): boolean {
+  return REFERENCE_GUIDE_SKILL_IDS.some((id) => {
+    const skill = getSkill(id);
+    return !!skill?.enabled &&
+      (skill.definition.assistant?.model_ids ?? []).includes(modelId);
+  });
+}
+
+/**
+ * The deterministic label manifest for an enhance_prompt assist (issue #220,
+ * D-0020): null unless the request carries role-tagged references and the
+ * target model carries a seeded reference-guide skill. Resolution reuses the
+ * #218 generation composition, so the manifest's ordering and dedupe are
+ * identical to the job-input ordering; the request's per-entry alias takes
+ * precedence over the registry alias.
+ */
+function compileAssistManifest(
+  userId: number,
+  purpose: AssistPurpose,
+  references: AssistReferenceInput[] | undefined,
+  model: ReturnType<typeof getModel>,
+): string | null {
+  if (purpose !== "enhance_prompt" || !references?.length) return null;
+  // Resolve once, fail-fast like the generation routes (D-0020): the same
+  // references array rides from the picker into the generate call, which 404s
+  // on an unreadable asset and 400s on a missing version — surfacing the
+  // defect at assist time with the identical message keeps the two paths
+  // agreeing instead of silently dropping entries.
+  const composition = composeGenerationReferences(userId, { references });
+  // The manifest itself is gated on the target model carrying a reference
+  // guide; without one the request is unchanged (zero-change criterion).
+  if (!model || !modelHasReferenceGuide(model.id)) return null;
+  const roleTagged = composition.inputs.filter((input) => input.role);
+  if (roleTagged.length === 0) return null;
+  const aliasByAsset = new Map<string, string>();
+  for (const reference of references) {
+    if (reference.alias && !aliasByAsset.has(reference.asset_id)) {
+      aliasByAsset.set(reference.asset_id, reference.alias);
+    }
+  }
+  return compileReferenceManifest(
+    roleTagged.map((input) => ({
+      slug: input.slug,
+      alias: aliasByAsset.get(input.asset_id) ?? input.alias,
+      role: input.role as string,
+      media_kind: input.media_kind,
+      version_number: input.version_number,
+    })),
+  ).text || null;
+}
+
+function parseAssistReferences(value: unknown): AssistReferenceInput[] {
+  if (!Array.isArray(value)) throw badRequest("references must be an array");
+  return value.map((entry, index) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      throw badRequest(`references[${index}] must be an object`);
+    }
+    const ref = entry as Record<string, unknown>;
+    const assetId = typeof ref.asset_id === "string" ? ref.asset_id.trim() : "";
+    if (!assetId) throw badRequest(`references[${index}].asset_id is required`);
+    const parsed: AssistReferenceInput = { asset_id: assetId };
+    if (typeof ref.role === "string" && ref.role.trim()) {
+      parsed.role = ref.role.trim();
+    }
+    if (typeof ref.alias === "string" && ref.alias.trim()) {
+      parsed.alias = ref.alias.trim();
+    }
+    if (ref.version_number !== undefined && ref.version_number !== null) {
+      if (
+        typeof ref.version_number !== "number" || !Number.isInteger(
+          ref.version_number,
+        ) || ref.version_number < 1
+      ) {
+        throw badRequest(
+          `references[${index}].version_number must be a positive integer`,
+        );
+      }
+      parsed.version_number = ref.version_number;
+    }
+    return parsed;
+  });
+}
+
 function parseAssistBody(body: Record<string, unknown>) {
   const purpose = body.purpose;
   if (typeof purpose !== "string" || !ASSIST_PURPOSES.includes(purpose as AssistPurpose)) {
@@ -320,16 +425,29 @@ function parseAssistBody(body: Record<string, unknown>) {
     }
     maxTokens = body.max_tokens;
   }
-  return { purpose: purpose as AssistPurpose, context, modelId, skillId, maxTokens };
+  let references: AssistReferenceInput[] | undefined;
+  if (body.references !== undefined) {
+    references = parseAssistReferences(body.references);
+  }
+  return {
+    purpose: purpose as AssistPurpose,
+    context,
+    modelId,
+    skillId,
+    maxTokens,
+    references,
+  };
 }
 
 async function handleAssist(ctx: Context): Promise<void> {
-  requireUserId(ctx);
+  const userId = requireUserId(ctx);
   const body = await readJsonBody(ctx);
-  const { purpose, context, modelId, skillId, maxTokens } = parseAssistBody(body);
+  const { purpose, context, modelId, skillId, maxTokens, references } = parseAssistBody(body);
 
-  if (purpose !== "enhance_prompt" && (modelId || skillId)) {
-    throw badRequest("model_id and skill_id are only supported for purpose 'enhance_prompt'");
+  if (purpose !== "enhance_prompt" && (modelId || skillId || references)) {
+    throw badRequest(
+      "model_id, skill_id and references are only supported for purpose 'enhance_prompt'",
+    );
   }
 
   let model = undefined as ReturnType<typeof getModel> | undefined;
@@ -371,8 +489,9 @@ async function handleAssist(ctx: Context): Promise<void> {
     }
   }
 
+  const manifest = compileAssistManifest(userId, purpose, references, model);
   const result = await chatLlm({
-    messages: buildAssistMessages(purpose, context, { model, skill }),
+    messages: buildAssistMessages(purpose, context, { model, skill, manifest }),
     maxTokens,
   });
   if (result.content === null) {
@@ -808,8 +927,11 @@ export const openApiOps: Record<string, OperationMeta> = {
     description:
       "Sends the purpose's system prompt plus the caller's context to the configured LLM. " +
       "For enhance_prompt, model_id injects the model's metadata and skill_id the skill's " +
-      "assistant block into the system prompt; @reference tokens in the context are " +
-      "re-appended if the model drops them. Synchronous; bounded by the configured timeout.",
+      "assistant block into the system prompt; references carry the picker's role-tagged " +
+      "selection and — when the target model carries a seeded reference-guide skill — the " +
+      "system prompt gains the deterministic label manifest (issue #220); @reference tokens " +
+      "in the context are re-appended if the model drops them. Synchronous; bounded by the " +
+      "configured timeout.",
     requestBody: {
       description: "The assist request",
       schema: {
@@ -821,6 +943,24 @@ export const openApiOps: Record<string, OperationMeta> = {
           model_id: { type: "string" },
           skill_id: { type: "string" },
           max_tokens: { type: "integer" },
+          references: {
+            type: "array",
+            description: "The role-tagged reference selection (enhance_prompt only), resolved " +
+              "through the generation composition: an unreadable asset 404s and an " +
+              "invalid version 400s, matching the generation routes. The per-entry " +
+              "alias names the manifest entry when the model carries a " +
+              "reference-guide skill.",
+            items: {
+              type: "object",
+              required: ["asset_id"],
+              properties: {
+                asset_id: { type: "string" },
+                version_number: { type: "integer" },
+                role: { type: "string" },
+                alias: { type: "string" },
+              },
+            },
+          },
         },
       },
     },
@@ -836,7 +976,7 @@ export const openApiOps: Record<string, OperationMeta> = {
           },
         },
       },
-      ...errorResponses(400, 401, 502, 503, 504),
+      ...errorResponses(400, 401, 404, 502, 503, 504),
     },
   },
   "POST /api/v1/llm/agent": {

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, it } from "@std/testing/bdd";
 import { assert, assertEquals } from "@std/assert";
-import { closeDb } from "../src/db/database.ts";
+import { closeDb, getDb } from "../src/db/database.ts";
 import { createUser } from "../src/db/schema.ts";
+import { createAsset, createAssetVersion } from "../src/db/assets.ts";
+import { registerModel } from "../src/db/models.ts";
 import { hashPassword } from "../src/services/password.ts";
 import { fetchWithRetry, freshMemoryDb, withServer } from "./helpers/http.ts";
 import { probeTimeoutFor } from "../src/services/llm_client.ts";
@@ -927,6 +929,178 @@ describe("llm api", () => {
         assertEquals(failed.status, 502);
         const body = (await failed.json()) as { error: { code: string } };
         assertEquals(body.error.code, "LLM_BAD_RESPONSE");
+      });
+    });
+
+    describe("reference manifest (issue #220)", () => {
+      function adminUserId(): number {
+        const row = getDb().prepare("SELECT id FROM users ORDER BY id LIMIT 1")
+          .get() as { id: number } | undefined;
+        return row?.id ?? 0;
+      }
+
+      /** The guide model the seeded sys-minimax-h3-reference skill is scoped to. */
+      function registerGuideModel(): void {
+        registerModel(adminUserId(), {
+          id: "minimax_h3",
+          name: "MiniMax H3",
+          version: "1.0",
+          backend: "mock",
+          task_types: ["image_to_video"],
+          enabled: true,
+        });
+      }
+
+      function makeImageAsset(slug: string): { id: string } {
+        const asset = createAsset(
+          {
+            unique_slug: slug,
+            display_name: slug,
+            asset_type: "image",
+            library_scope: "global",
+            project_id: null,
+          },
+          adminUserId(),
+        );
+        createAssetVersion(asset.id, adminUserId(), {
+          content_hash: null,
+          file_path: `/tmp/${slug}.png`,
+          format: "png",
+          mime_type: "image/png",
+          file_size: null,
+          make_active: true,
+        });
+        return asset;
+      }
+
+      it("injects the deterministic label manifest for a guide model", async () => {
+        await withServer(async (base) => {
+          baseUrl = base;
+          await setLlmEndpoint();
+          registerGuideModel();
+          const asset = makeImageAsset("mai");
+          state.reply = "A crane shot of <Character 1> walks the dock.";
+          const res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A crane shot of @mai walks the dock.",
+            model_id: "minimax_h3",
+            references: [{ asset_id: asset.id, role: "character", alias: "Mai" }],
+          }, adminToken);
+          assertEquals(res.status, 200);
+          const system = lastSystemPrompt();
+          assert(system.includes("Reference label manifest"));
+          assert(
+            system.includes(
+              '- <Character 1> = asset `mai:v1` (alias "Mai") — role: character, slot: <Picture 1>',
+            ),
+          );
+          // Decision 4: the manifest is context, never prompt rewriting — the
+          // user message stays byte-identical.
+          const messages = state.lastBody?.messages as Array<{
+            role: string;
+            content: string;
+          }>;
+          assertEquals(messages[1].content, "A crane shot of @mai walks the dock.");
+        });
+      });
+
+      it("zero change without references, roles, or a guide model", async () => {
+        await withServer(async (base) => {
+          baseUrl = base;
+          await setLlmEndpoint();
+          registerGuideModel();
+          const asset = makeImageAsset("mai");
+          state.reply = "enhanced";
+
+          // No references at all → no manifest.
+          let res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A quiet dock.",
+            model_id: "minimax_h3",
+          }, adminToken);
+          assertEquals(res.status, 200);
+          assert(!lastSystemPrompt().includes("Reference label manifest"));
+
+          // References but no roles → resolved, excluded, no manifest.
+          res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A quiet dock.",
+            model_id: "minimax_h3",
+            references: [{ asset_id: asset.id }],
+          }, adminToken);
+          assertEquals(res.status, 200);
+          assert(!lastSystemPrompt().includes("Reference label manifest"));
+
+          // Role-tagged references but a model without a reference guide →
+          // zero behavior change (the ticket's acceptance criterion).
+          const plain = await registerTestModel({
+            task_types: ["image_to_video"],
+          });
+          res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A quiet dock.",
+            model_id: plain.id,
+            references: [{ asset_id: asset.id, role: "character" }],
+          }, adminToken);
+          assertEquals(res.status, 200);
+          assert(!lastSystemPrompt().includes("Reference label manifest"));
+        });
+      });
+
+      it("rejects references outside enhance_prompt and invalid entries", async () => {
+        await withServer(async (base) => {
+          baseUrl = base;
+          await setLlmEndpoint();
+          const asset = makeImageAsset("mai");
+
+          // references ride only on enhance_prompt (the model_id/skill_id gate).
+          let res = await post("/api/v1/llm/assist", {
+            purpose: "write_script",
+            context: "A heist in space.",
+            references: [{ asset_id: asset.id, role: "character" }],
+          }, adminToken);
+          assertEquals(res.status, 400);
+
+          // Malformed shapes.
+          res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A quiet dock.",
+            references: "nope",
+          }, adminToken);
+          assertEquals(res.status, 400);
+          res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A quiet dock.",
+            references: [{ asset_id: "  " }],
+          }, adminToken);
+          assertEquals(res.status, 400);
+          res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A quiet dock.",
+            references: [{ asset_id: asset.id, version_number: 0 }],
+          }, adminToken);
+          assertEquals(res.status, 400);
+
+          // Unreadable asset / missing version fail like the generation routes.
+          res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A quiet dock.",
+            references: [{ asset_id: "no-such-asset", role: "character" }],
+          }, adminToken);
+          assertEquals(res.status, 404);
+          res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A quiet dock.",
+            references: [{ asset_id: asset.id, role: "character", version_number: 2 }],
+          }, adminToken);
+          assertEquals(res.status, 400);
+          res = await post("/api/v1/llm/assist", {
+            purpose: "enhance_prompt",
+            context: "A quiet dock.",
+            references: [{ asset_id: asset.id, role: "wizard" }],
+          }, adminToken);
+          assertEquals(res.status, 400);
+        });
       });
     });
   });

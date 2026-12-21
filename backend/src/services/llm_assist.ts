@@ -11,7 +11,7 @@ export const ASSIST_PURPOSES = [
 export type AssistPurpose = (typeof ASSIST_PURPOSES)[number];
 
 /** Bumped whenever a system prompt changes, for testability and debugging. */
-export const ASSIST_PROMPT_VERSION = "2";
+export const ASSIST_PROMPT_VERSION = "3";
 
 const WRITE_SCRIPT_SYSTEM_PROMPT = [
   "You are the script department of an AI movie studio.",
@@ -115,7 +115,7 @@ export function skillContextBlock(skill: Skill): string {
 export function buildAssistMessages(
   purpose: AssistPurpose,
   context: string,
-  opts: { model?: Model; skill?: Skill } = {},
+  opts: { model?: Model; skill?: Skill; manifest?: string | null } = {},
 ): LlmMessage[] {
   let system = SYSTEM_PROMPTS[purpose];
   if (opts.model) {
@@ -123,6 +123,12 @@ export function buildAssistMessages(
   }
   if (opts.skill?.definition.assistant) {
     system += "\n\n" + skillContextBlock(opts.skill);
+  }
+  // The deterministic label manifest (issue #220, D-0019/D-0020) — reference
+  // context for the labels the rewrite must use; the user context stays
+  // byte-identical (decision 4: never prompt rewriting).
+  if (opts.manifest) {
+    system += "\n\n" + opts.manifest;
   }
   return [
     { role: "system", content: system },
