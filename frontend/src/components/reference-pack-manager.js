@@ -778,7 +778,7 @@ export class ReferencePackManager extends LitElement {
           tone="danger"
           title="Delete reference pack"
           .message=${this.deleteTarget
-            ? `Delete "@${this.deleteTarget.unique_slug}"? Assets stay in the library; only the pack and its item rows go away. Scenes, shots and panels that attach it keep the reference until it is detached there — their chips then show as unavailable.`
+            ? `Delete "@${this.deleteTarget.unique_slug}"? Assets stay in the library; only the pack and its item rows go away. Scenes, shots and panels that attach it are detached automatically.`
             : ""}
           confirmLabel="Delete"
           busyLabel="Deleting…"

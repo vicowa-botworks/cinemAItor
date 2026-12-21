@@ -526,6 +526,51 @@ describe("reference-pack generation wiring", () => {
     });
   });
 
+  it("scene generation succeeds after its attached pack is deleted (issue #226)", async () => {
+    await withTestServer(async () => {
+      const heroId = await createMediaAsset(ownerToken, "image", "hero.png", "hero_dangling");
+      const pack = makePack([{ asset_id: heroId, role: "character" }]);
+
+      const scene = await post(
+        "/api/v1/scenes",
+        {
+          project_id: projectId,
+          name: "Dock",
+          prompt: "the dock at dawn",
+          reference_pack_ids: [pack.id],
+        },
+        ownerToken,
+      );
+      assertEquals(scene.status, 201);
+      const sceneId = (scene.json as { id: string }).id;
+
+      const del = await req(
+        "DELETE",
+        `/api/v1/reference-packs/${pack.id}`,
+        undefined,
+        ownerToken,
+      );
+      assertEquals(del.status, 200);
+
+      // Before D-0023 the dangling attachment id failed this with 404 —
+      // expandReferencePacks throws notFound for a missing pack. The delete
+      // now detaches the scene, so generation runs with no pack inputs.
+      const gen = await post(
+        `/api/v1/scenes/${sceneId}/generate`,
+        { model_id: t2vModelId },
+        ownerToken,
+      );
+      assertEquals(gen.status, 202);
+      const job = await waitForJob(
+        ownerToken,
+        (gen.json as { job_id: string }).job_id,
+        ["succeeded"],
+      );
+      assertEquals(job.status, "succeeded");
+      assertEquals(inputsOf(job), []);
+    });
+  });
+
   it("batch-generate uses each shot's pack, falling back to the scene's", async () => {
     await withTestServer(async () => {
       const heroId = await createMediaAsset(ownerToken, "image", "hero.png", "hero_batch");

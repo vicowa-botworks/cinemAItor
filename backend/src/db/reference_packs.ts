@@ -1,3 +1,4 @@
+import type { Database } from "@db/sqlite";
 import { getDb } from "./database.ts";
 import { getUserById } from "./schema.ts";
 import { getProjectAccessible, PERMISSION_RANK, projectPermissionRank } from "./projects.ts";
@@ -253,16 +254,81 @@ export function updatePack(
   return getPackById(id);
 }
 
+/**
+ * Delete a pack and every attachment of it (issue #226, D-0023).
+ *
+ * The pack row goes first — its items cascade with it (the driver opens the
+ * connection with foreign_keys=ON, measured against @db/sqlite 0.13.0) —
+ * then the deleted id is stripped from the reference_pack_ids_json of every
+ * scene, shot, and storyboard panel that attached it. The JSON columns carry
+ * no FK, so that cleanup is explicit and runs inside the same transaction as
+ * the delete. Before this fix a deleted pack left dangling ids behind, which
+ * failed every later generation (expandReferencePacks throws notFound for the
+ * missing pack) and made the whole attachment list unsaveable while any
+ * stale id remained (validatePackAttachments 404s the list).
+ */
 export function deletePack(userId: number, id: string): boolean {
   // Delete follows the assets split: admin rank (project admin for project
-  // packs; creator-or-admin for global packs). Items cascade via FK.
+  // packs; creator-or-admin for global packs).
   if (!hasPackPermission(userId, id, "admin")) return false;
   const db = getDb();
-  (db.prepare("DELETE FROM reference_packs WHERE id = ?").run as (...params: unknown[]) => unknown)(
-    id,
-  );
-  logAudit(userId, "reference_pack.delete", "reference_pack", id, {});
+  db.exec("BEGIN");
+  try {
+    (db.prepare("DELETE FROM reference_packs WHERE id = ?").run as (
+      ...params: unknown[]
+    ) => unknown)(id);
+    const detached = detachPackFromAttachments(db, id);
+    db.exec("COMMIT");
+    logAudit(userId, "reference_pack.delete", "reference_pack", id, {
+      detached_scenes: detached.scenes,
+      detached_shots: detached.shots,
+      detached_panels: detached.panels,
+    });
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
   return true;
+}
+
+/** The creative-object tables carrying a reference_pack_ids_json column. */
+const ATTACHMENT_TABLES = [
+  { table: "scenes", key: "scenes" },
+  { table: "shots", key: "shots" },
+  { table: "storyboard_panels", key: "panels" },
+] as const;
+
+/**
+ * Strip a deleted pack's id from the attachment lists of every scene, shot,
+ * and storyboard panel (issue #226, D-0023); called inside deletePack's
+ * transaction. The LIKE prefilter matches the JSON-quoted id — pack ids are
+ * crypto.randomUUID() output (hex digits and hyphens, no LIKE wildcards) —
+ * and each candidate row is re-parsed, so only lists that actually carry the
+ * id are rewritten. updated_at is deliberately untouched: this is
+ * server-side referential cleanup, not a user edit.
+ */
+function detachPackFromAttachments(
+  db: Database,
+  packId: string,
+): { scenes: number; shots: number; panels: number } {
+  const counts = { scenes: 0, shots: 0, panels: 0 };
+  const pattern = `%"${packId}"%`;
+  for (const { table, key } of ATTACHMENT_TABLES) {
+    const rows = db.prepare(
+      `SELECT id, reference_pack_ids_json FROM ${table}
+       WHERE reference_pack_ids_json LIKE ?`,
+    ).all(pattern) as { id: string; reference_pack_ids_json: string }[];
+    for (const row of rows) {
+      const ids = parsePackIds(row.reference_pack_ids_json);
+      if (!ids.includes(packId)) continue;
+      const kept = ids.filter((entry) => entry !== packId);
+      (db.prepare(
+        `UPDATE ${table} SET reference_pack_ids_json = ? WHERE id = ?`,
+      ).run as (...params: unknown[]) => unknown)(JSON.stringify(kept), row.id);
+      counts[key]++;
+    }
+  }
+  return counts;
 }
 
 export interface ReferencePackFilter {
