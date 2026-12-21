@@ -2,8 +2,10 @@
 
 ## What this branch shipped
 
-- PR (this branch, head at push time) — all 7 CI checks: Lint, Type Check, Format Check, Backend
-  Tests, Frontend Tests, E2E Smoke, Docker Build.
+- PR #224 — head 29273af at push time; CI checks: Lint, Type Check, Format Check, Backend Tests,
+  Frontend Tests, E2E Smoke, Docker Build. Reviewer: requested at push time via
+  `abox pr-request-review` (`kind=team_reviewers`, `name=workers`) — verified
+  `requested_teams: [workers]` (id 19038850) via `abox pr-review-requests`.
 - Delivered (issue #218, backend only — frontend is #219):
   - Migration `0034_reference_packs.sql`: `reference_packs` (global + project scope via
     `project_id IS NULL`, `unique_slug`) + `reference_pack_items` (asset_id, role, alias, position).
