@@ -29,12 +29,12 @@ task-incompatible model (because a model was removed, disabled, or had its task 
 skipped silently and resolution falls through to the next tier. Generation must never fail because
 of a bookkeeping row, and the choice self-heals when the model is re-enabled.
 
-## Storage (migration 0032)
+## Storage (migrations 0032, 0036)
 
 ```sql
-CREATE TABLE IF NOT EXISTS task_type_defaults (
+CREATE TABLE task_type_defaults (
   task_type TEXT PRIMARY KEY,      -- canonical task type, e.g. 'text_to_image'
-  model_id TEXT NOT NULL,          -- models.id
+  model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
   updated_at TEXT NOT NULL,
   updated_by_user_id INTEGER
 );
