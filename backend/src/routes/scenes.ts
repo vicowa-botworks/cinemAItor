@@ -136,6 +136,18 @@ function optionalJsonObject(
   return value as Record<string, unknown>;
 }
 
+function optionalStringArray(
+  body: Record<string, unknown>,
+  key: string,
+): string[] | undefined {
+  const value = body[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+    throw badRequest(`${key} must be an array of strings`);
+  }
+  return value as string[];
+}
+
 function sceneWithPrompt(userId: number, sceneId: string) {
   const scene = getScene(sceneId, userId);
   if (!scene) throw notFound("Scene not found");
@@ -167,6 +179,7 @@ export const sceneRouter = new Router()
       storyboard_id: optionalString(body, "storyboard_id"),
       description: optionalString(body, "description"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       status: optionalString(body, "status"),
       target_duration: optionalNumber(body, "target_duration"),
       aspect_ratio_override: optionalString(body, "aspect_ratio_override"),
@@ -219,6 +232,7 @@ export const sceneRouter = new Router()
       name: optionalString(body, "name"),
       description: optionalString(body, "description"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       status: optionalString(body, "status"),
       target_duration: optionalNumber(body, "target_duration"),
       aspect_ratio_override: optionalString(body, "aspect_ratio_override"),
@@ -250,6 +264,7 @@ export const sceneRouter = new Router()
       shot_order: optionalInt(body, "shot_order") ?? 0,
       name: optionalString(body, "name"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       duration: optionalNumber(body, "duration"),
       camera_settings: optionalJsonObject(body, "camera_settings"),
       status: optionalString(body, "status"),
@@ -265,6 +280,7 @@ export const sceneRouter = new Router()
     const shot = await updateShot(userId, idParam(ctx, "shotId"), {
       name: optionalString(body, "name"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       duration: optionalNumber(body, "duration"),
       camera_settings: optionalJsonObject(body, "camera_settings"),
       status: optionalString(body, "status"),

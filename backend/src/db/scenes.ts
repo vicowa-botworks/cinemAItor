@@ -3,6 +3,7 @@ import { badRequest, notFound } from "../errors.ts";
 import { getProjectAccessible } from "./projects.ts";
 import { getLatestPromptVersionFor, savePromptVersion } from "./prompt_versions.ts";
 import { listReferencesForSource } from "./references.ts";
+import { parsePackIds, validatePackAttachments } from "./reference_packs.ts";
 
 export const SCENE_STATUSES = [
   "draft",
@@ -23,6 +24,7 @@ export interface Scene {
   name: string;
   description: string | null;
   prompt_version_id: string | null;
+  reference_pack_ids: string[];
   status: string;
   target_duration: number | null;
   aspect_ratio_override: string | null;
@@ -39,6 +41,7 @@ export interface Shot {
   shot_order: number;
   name: string | null;
   prompt_version_id: string | null;
+  reference_pack_ids: string[];
   duration: number | null;
   camera_settings: Record<string, unknown> | null;
   status: string;
@@ -68,6 +71,7 @@ export function rowToScene(row: Record<string, unknown>): Scene {
     name: row.name as string,
     description: asStr(row.description),
     prompt_version_id: asStr(row.prompt_version_id),
+    reference_pack_ids: parsePackIds(row.reference_pack_ids_json),
     status: row.status as string,
     target_duration: asNum(row.target_duration),
     aspect_ratio_override: asStr(row.aspect_ratio_override),
@@ -86,6 +90,7 @@ export function rowToShot(row: Record<string, unknown>): Shot {
     shot_order: row.shot_order as number,
     name: asStr(row.name),
     prompt_version_id: asStr(row.prompt_version_id),
+    reference_pack_ids: parsePackIds(row.reference_pack_ids_json),
     duration: asNum(row.duration),
     camera_settings: row.camera_settings_json === null
       ? null
@@ -165,6 +170,7 @@ export interface SceneInput {
   storyboard_id?: string;
   description?: string;
   prompt?: string;
+  reference_pack_ids?: string[];
   status?: string;
   target_duration?: number;
   aspect_ratio_override?: string;
@@ -184,21 +190,26 @@ export async function createScene(
   const project = getProjectAccessible(input.project_id, userId, "write");
   if (!project) throw notFound("Project not found");
 
+  const referencePackIds = input.reference_pack_ids !== undefined
+    ? validatePackAttachments(userId, input.reference_pack_ids)
+    : [];
+
   const db = getDb();
   const id = crypto.randomUUID();
   const now = nowIso();
   (db.prepare(
     `INSERT INTO scenes (
       id, project_id, storyboard_id, name, description, prompt_version_id,
-      status, target_duration, aspect_ratio_override, frame_rate_override,
-      notes, audio_plan_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      reference_pack_ids_json, status, target_duration, aspect_ratio_override,
+      frame_rate_override, notes, audio_plan_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run as (...params: unknown[]) => unknown)(
     id,
     project.id,
     input.storyboard_id ?? null,
     input.name.trim(),
     input.description ?? null,
+    JSON.stringify(referencePackIds),
     input.status ?? "draft",
     input.target_duration ?? null,
     input.aspect_ratio_override ?? null,
@@ -306,6 +317,9 @@ export async function updateScene(
     name: patch.name ?? scene.name,
     description: patch.description !== undefined ? patch.description : scene.description,
     status: patch.status ?? scene.status,
+    reference_pack_ids_json: patch.reference_pack_ids !== undefined
+      ? JSON.stringify(validatePackAttachments(userId, patch.reference_pack_ids))
+      : JSON.stringify(scene.reference_pack_ids),
     target_duration: patch.target_duration !== undefined
       ? patch.target_duration
       : scene.target_duration,
@@ -367,6 +381,7 @@ export interface ShotInput {
   shot_order: number;
   name?: string;
   prompt?: string;
+  reference_pack_ids?: string[];
   duration?: number;
   camera_settings?: Record<string, unknown>;
   status?: string;
@@ -411,6 +426,10 @@ export async function createShot(
     throw badRequest(`status must be one of: ${SHOT_STATUSES.join(", ")}`);
   }
 
+  const referencePackIds = input.reference_pack_ids !== undefined
+    ? validatePackAttachments(userId, input.reference_pack_ids)
+    : [];
+
   const db = getDb();
   const clash = db.prepare(
     "SELECT id FROM shots WHERE scene_id = ? AND shot_order = ?",
@@ -423,15 +442,16 @@ export async function createShot(
   const now = nowIso();
   (db.prepare(
     `INSERT INTO shots (
-      id, scene_id, shot_order, name, prompt_version_id, duration,
-      camera_settings_json, status, generated_asset_version_id, notes,
+      id, scene_id, shot_order, name, prompt_version_id, reference_pack_ids_json,
+      duration, camera_settings_json, status, generated_asset_version_id, notes,
       created_at, updated_at
-    ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, ?, ?, ?)`,
   ).run as (...params: unknown[]) => unknown)(
     id,
     sceneId,
     input.shot_order,
     input.name ?? null,
+    JSON.stringify(referencePackIds),
     input.duration ?? null,
     input.camera_settings ? JSON.stringify(input.camera_settings) : null,
     input.status ?? "draft",
@@ -470,6 +490,9 @@ export async function updateShot(
     camera_settings_json: JSON.stringify(
       patch.camera_settings !== undefined ? patch.camera_settings : shot.camera_settings,
     ),
+    reference_pack_ids_json: patch.reference_pack_ids !== undefined
+      ? JSON.stringify(validatePackAttachments(userId, patch.reference_pack_ids))
+      : JSON.stringify(shot.reference_pack_ids),
     status: patch.status ?? shot.status,
     notes: patch.notes !== undefined ? patch.notes : shot.notes,
     updated_at: nowIso(),

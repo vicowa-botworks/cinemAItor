@@ -81,6 +81,18 @@ function optionalJsonObject(
   return value as Record<string, unknown>;
 }
 
+function optionalStringArray(
+  body: Record<string, unknown>,
+  key: string,
+): string[] | undefined {
+  const value = body[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+    throw badRequest(`${key} must be an array of strings`);
+  }
+  return value as string[];
+}
+
 function panelWithPrompt(userId: number, panelId: string) {
   const panel = getPanel(panelId, userId);
   if (!panel) throw notFound("Panel not found");
@@ -152,6 +164,7 @@ export const storyboardRouter = new Router()
       shot_number: optionalString(body, "shot_number"),
       description: optionalString(body, "description"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       duration: optionalNumber(body, "duration"),
       camera_settings: optionalJsonObject(body, "camera_settings"),
       mood: optionalString(body, "mood"),
@@ -176,6 +189,7 @@ export const storyboardRouter = new Router()
       shot_number: optionalString(body, "shot_number"),
       description: optionalString(body, "description"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       duration: optionalNumber(body, "duration"),
       camera_settings: optionalJsonObject(body, "camera_settings"),
       mood: optionalString(body, "mood"),

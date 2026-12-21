@@ -331,6 +331,34 @@ export function getPackItemById(itemId: string): ReferencePackItem | undefined {
   return row ? rowToItem(row) : undefined;
 }
 
+/**
+ * Validates a `reference_pack_ids` attachment value for creative objects
+ * (scenes, shots, storyboard panels): an array of pack ids, each existing and
+ * readable by the caller (404 otherwise, matching the pack routes'
+ * existence-before-permission answer). Returns the id list, duplicates
+ * collapsed in first-seen order.
+ */
+export function validatePackAttachments(userId: number, value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    throw badRequest("reference_pack_ids must be an array of pack ids");
+  }
+  const ids: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !entry.trim()) {
+      throw badRequest("reference_pack_ids entries must be non-empty strings");
+    }
+    const id = entry.trim();
+    if (!ids.includes(id)) ids.push(id);
+  }
+  for (const id of ids) {
+    const pack = getPackAccessible(id, userId, "read");
+    if (!pack) {
+      throw notFound(`Reference pack ${id} not found`);
+    }
+  }
+  return ids;
+}
+
 /** Item plus the asset identity the pack-manager UI renders per member. */
 export interface ReferencePackItemDetail extends ReferencePackItem {
   asset: {
