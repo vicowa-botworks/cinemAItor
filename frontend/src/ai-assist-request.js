@@ -30,8 +30,13 @@ export const ASSIST_CONTEXT_MAX = 32000;
 /**
  * Assemble the POST /llm/assist body from the dialog state.
  * Throws a plain Error with a user-facing message on invalid input.
+ *
+ * `references` is the picker's role-tagged selection: it rides only on
+ * enhance_prompt (the server 400s it on other purposes) and only when
+ * non-empty — the assist gate and the zero-change contract live server-side
+ * (routes/llm.ts, D-0020); this just keeps the request honest.
  */
-export function buildAssistRequest({ purpose, context, modelId, skillId }) {
+export function buildAssistRequest({ purpose, context, modelId, skillId, references }) {
   if (!ASSIST_PURPOSES[purpose]) {
     throw new Error(`Unknown assist purpose: ${purpose}`);
   }
@@ -48,6 +53,9 @@ export function buildAssistRequest({ purpose, context, modelId, skillId }) {
   if (purpose === "enhance_prompt") {
     if (modelId) request.model_id = modelId;
     if (skillId) request.skill_id = skillId;
+    if (Array.isArray(references) && references.length > 0) {
+      request.references = references;
+    }
   }
   return request;
 }

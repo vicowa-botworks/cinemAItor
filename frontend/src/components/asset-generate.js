@@ -562,6 +562,9 @@ export class AssetGenerate extends VramGuard(LitElement) {
         taskType: this._taskType(),
         modelId: this._selectedModel()?.id ?? "",
         autoSkill: this._enhancePrefs.autoSkill,
+        // The picker selection rides into the assist for the label manifest
+        // (D-0020) — the same array the generate payload carries.
+        references: this.references,
       });
       if (enhanced && enhanced !== this.prompt) {
         this.prompt = enhanced;
@@ -685,6 +688,9 @@ export class AssetGenerate extends VramGuard(LitElement) {
         // stale pick would otherwise 404 the assist call.
         modelId: this.assistModels.find((m) => m.id === this.assistModelId)?.id ?? "",
         skillId: this.assistSkillId,
+        // The picker selection rides into the assist for the label manifest
+        // (D-0020) — the same array the generate payload carries.
+        references: this.references,
       });
     } catch (err) {
       this.assistError = err instanceof Error ? err.message : String(err);

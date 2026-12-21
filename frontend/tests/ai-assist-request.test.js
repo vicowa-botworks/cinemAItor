@@ -78,6 +78,44 @@ describe("buildAssistRequest", () => {
       { purpose: "extend_script", context: "a @hero shot" },
     );
   });
+
+  it("only attaches references for enhance_prompt when non-empty", () => {
+    const references = [{ asset_id: "a1", role: "character", alias: "Mai" }];
+    assertEquals(
+      buildAssistRequest({
+        purpose: "enhance_prompt",
+        context: "a @mai shot",
+        references,
+      }),
+      {
+        purpose: "enhance_prompt",
+        context: "a @mai shot",
+        references,
+      },
+    );
+    // Other purposes never carry references — the server 400s them there.
+    assertEquals(
+      buildAssistRequest({
+        purpose: "design_scene",
+        context: "a @mai shot",
+        references,
+      }),
+      { purpose: "design_scene", context: "a @mai shot" },
+    );
+    // Empty or absent references stay absent — the zero-change contract.
+    assertEquals(
+      buildAssistRequest({
+        purpose: "enhance_prompt",
+        context: "a @mai shot",
+        references: [],
+      }),
+      { purpose: "enhance_prompt", context: "a @mai shot" },
+    );
+    assertEquals(
+      buildAssistRequest({ purpose: "enhance_prompt", context: "a @mai shot" }),
+      { purpose: "enhance_prompt", context: "a @mai shot" },
+    );
+  });
 });
 
 describe("skillMatchesModel", () => {
