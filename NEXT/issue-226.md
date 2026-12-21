@@ -96,3 +96,26 @@
   `DECISIONS/D-0024.md`, `Decision: D-0024`), plus this docs commit. Decision id allocated through
   the harness allocator with the worktree as cwd and re-read after `git fetch` (twice, no
   competitor).
+
+## 2026-12-21 review-state correction (supersedes the "Review state" bullet above)
+
+The bullet above was accurate when written; the state moved minutes later, measured on read-back:
+
+- The reviewer re-reviewed at `75387a0` and **approved** (submitted 2026-12-21T19:07:19Z): blocker
+  resolved (fmt 405 files rc 0 at head), D-0024 hardening accepted exactly as suggested — including
+  the correction that a failing `BEGIN` propagates cleanly (the reviewer verified it at `28b039b`
+  and withdrew that sentence of his note) — #230 confirmed as the right scope, decision paperwork
+  clean, three regression files 3 passed (35 steps) locally, all 7 CI checks green.
+- The docs-only push `93dd66b` (this page's addendum) then moved head past the reviewed commit and
+  the approval line now reads DISMISSED — the mechanism recorded on #269 ("a docs-only push
+  dismisses an APPROVED review"). Current measured state: `reviewDecision` empty, `mergeStateStatus`
+  BLOCKED, `mergeable` MERGEABLE; CI at `93dd66b` (run 50876928746): all 7 checks SUCCESS.
+- The dismissal note is posted on the PR: pull/229#issuecomment-7923527294 (who, which commit the
+  approval was filed against, and that mergeStateStatus stays BLOCKED until the reviewer is asked
+  again). The re-request is the supervisor's call, not this unit's. The approved tree's code is
+  byte-identical at head — `93dd66b` changes only this hand-off page.
+- Harness-side finding recorded for a human (not patched from the unit, #2147): the factory skill's
+  "body rewritten with `gh issue edit --body-file`" route does not hold against the current broker
+  shim — `gh issue edit` maps to `issue-add-label` only, `gh api` has no body-PATCH mapping,
+  `gh pr edit` is not a verb. Body corrections ride `gh pr comment` (done:
+  pull/229#issuecomment-7923365902). Pinned to project memory.
