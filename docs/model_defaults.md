@@ -43,9 +43,9 @@ CREATE TABLE IF NOT EXISTS task_type_defaults (
 One row per task type, so "set the default" is an UPSERT that naturally replaces the previous choice
 — two models can never both claim to be the default for a task.
 
-FK enforcement is off in this app (see `deleteModel`), so `deleteModel()` clears the model's default
-rows explicitly. Disabling a model or editing its task types deliberately leaves the row in place
-(resolution skips it; re-enabling restores the choice).
+`task_type_defaults.model_id` declares no FK (migration 0032), so removing a model never touches its
+rows by cascade — `deleteModel()` clears them explicitly. Disabling a model or editing its task
+types deliberately leaves the row in place (resolution skips it; re-enabling restores the choice).
 
 **Project overrides** reuse the existing `projects.default_model_preferences_json`, now given a real
 contract: a JSON object mapping canonical task types to a model id, or `null` to clear one entry.

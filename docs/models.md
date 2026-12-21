@@ -283,7 +283,9 @@ job instead of always forcing a CPU fallback.
   - The request rejects (400) models that are not installed, disabled, or without a benchmarkable
     task; each task runs through the model's normal adapter, so cancellation mid-run propagates to
     the runner and the job settles `cancelled`.
-  - Removing a model deletes its benchmark rows (explicit cleanup — SQLite FK enforcement is off).
+  - Removing a model deletes its benchmark rows (explicit cleanup kept as a double safety:
+    `model_benchmarks.model_id` declares ON DELETE CASCADE — migration 0020 — and the driver
+    enforces FKs, so the cascade covers them too).
   - The model-manager UI shows a Benchmark button per model and a per-task results table (latest
     runs first), polling the job to a terminal state before refreshing.
 - **Default model per task type** (`db/model_defaults.ts`, `task_type_defaults`, migration 0032):

@@ -525,9 +525,12 @@ export function deleteModel(userId: number, id: string): boolean {
   const existing = getModel(id);
   if (!existing) return false;
   const db = getDb();
-  // SQLite FK enforcement is off in this app, so remove benchmark rows
-  // explicitly (the migration's ON DELETE CASCADE is declarative only) — and
-  // any task-type default held by this model, which would otherwise dangle.
+  // The driver enforces FKs (PRAGMA foreign_keys=1, measured), but the two
+  // child tables are covered differently: model_benchmarks.model_id declares
+  // ON DELETE CASCADE (migration 0020), so the cascade fires when the model
+  // row goes — deleteBenchmarkResults is a redundant double safety, kept;
+  // task_type_defaults.model_id declares no FK at all (migration 0032), so
+  // its rows would dangle and are deleted explicitly.
   deleteBenchmarkResults(id);
   db.prepare("DELETE FROM task_type_defaults WHERE model_id = ?").run(id);
   db.prepare("DELETE FROM models WHERE id = ?").run(id);

@@ -26,8 +26,9 @@ CREATE INDEX IF NOT EXISTS idx_llm_conversations_user
 -- llm_messages: append-only log. role is 'user' or 'assistant' (one row per
 -- side of an exchange) or 'event' (a proposal outcome: content holds
 -- 'approved' | 'rejected', proposal_id points at the proposal from the
--- assistant row's proposals_json). FK enforcement is off, so
--- deleteConversation() removes the message rows explicitly.
+-- assistant row's proposals_json). The FK below has no ON DELETE CASCADE
+-- (and the driver enforces FKs), so deleteConversation() removes the
+-- message rows explicitly before deleting the conversation.
 CREATE TABLE IF NOT EXISTS llm_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   conversation_id TEXT NOT NULL REFERENCES llm_conversations(id),

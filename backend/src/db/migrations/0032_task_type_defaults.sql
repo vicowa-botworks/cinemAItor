@@ -12,11 +12,11 @@
 --   project override (projects.default_model_preferences_json, migration 0001,
 --   unused until now) > this table > first enabled model.
 --
--- FK enforcement is off in this app (see deleteModel), so removing a model
--- clears its rows in db/model_defaults.ts rather than by cascade. Disabling a
--- model or editing its task types leaves the row in place: resolution validates
--- the candidate and skips it when it no longer qualifies, so the choice
--- self-heals when the model is re-enabled.
+-- model_id below declares no FK, so removing a model never clears its
+-- rows by cascade: db/model_defaults.ts (deleteModel) removes them
+-- explicitly. Disabling a model or editing its task types leaves the row
+-- in place: resolution validates the candidate and skips it when it no
+-- longer qualifies, so the choice self-heals when the model is re-enabled.
 CREATE TABLE IF NOT EXISTS task_type_defaults (
   task_type TEXT PRIMARY KEY,
   model_id TEXT NOT NULL,

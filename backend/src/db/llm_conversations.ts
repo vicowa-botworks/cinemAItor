@@ -280,8 +280,11 @@ export function getConversation(
   };
 }
 
-/** Remove a conversation and its messages. FK enforcement is off, so the
- *  message rows are deleted explicitly. */
+/** Remove a conversation and its messages. The driver enforces FKs
+ *  (PRAGMA foreign_keys=1, measured), and llm_messages.conversation_id
+ *  declares a FK without ON DELETE CASCADE (migration 0025), so deleting a
+ *  conversation while its messages still exist fails the constraint — the
+ *  message rows are deleted first, explicitly. */
 export function deleteConversation(
   id: string,
   userId: number,
