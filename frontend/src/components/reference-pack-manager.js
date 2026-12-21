@@ -2,14 +2,15 @@ import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
 import "./confirm-dialog.js";
 import "./asset-reference-picker.js";
+import { isImageAssetType } from "./asset-generation.js";
 
 /**
  * reference-pack-manager — the reference-pack management UI hosted as a
- * panel on the Assets page (issue #219 work item 4; D-0008). Lists every
- * pack readable by the caller, creates global or project packs, edits
- * name/description, and manages items (add with role + alias through the
- * shared asset-reference-picker, reorder, remove) inside the expanded
- * pack.
+ * panel on the Assets page (issue #219 work item 3; D-0008/D-0013). Lists
+ * every pack readable by the caller, creates global or project packs,
+ * edits name/description, and manages items (add with role + alias through
+ * the shared asset-reference-picker, reorder, remove, lazy image
+ * thumbnails) inside the expanded pack.
  *
  * Mutation gating follows the assets pattern (measured precedent:
  * asset-detail gates nothing client-side and surfaces backend errors):
@@ -194,6 +195,24 @@ export class ReferencePackManager extends LitElement {
       min-width: 20px;
     }
 
+    .item-thumb {
+      width: 34px;
+      height: 34px;
+      border-radius: 4px;
+      overflow: hidden;
+      background-color: var(--color-surface-hover);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .item-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
     .item-role {
       font-size: 11px;
       padding: 2px 8px;
@@ -272,11 +291,43 @@ export class ReferencePackManager extends LitElement {
     this.addingItems = false;
     this.busy = false;
     this.deleteTarget = null;
+    this._thumbs = new Map();
   }
 
   connectedCallback() {
     super.connectedCallback?.();
     this._load();
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback?.();
+    this._revokeThumbs();
+  }
+
+  _revokeThumbs() {
+    for (const url of this._thumbs.values()) {
+      if (url) URL.revokeObjectURL(url);
+    }
+    this._thumbs = new Map();
+  }
+
+  // Lazy blob preview per item, mirroring asset-reference-picker's
+  // _ensureThumb (image kinds only, cached, revoked on disconnect).
+  async _ensureThumb(asset) {
+    if (!asset?.id) return null;
+    const cached = this._thumbs.get(asset.id);
+    if (cached !== undefined) return cached;
+    let url = null;
+    if (isImageAssetType(asset.asset_type)) {
+      try {
+        const media = await api.getAssetPreviewUrl(asset.id);
+        url = media.type?.startsWith("image/") ? media.url : null;
+      } catch {
+        url = null;
+      }
+    }
+    this._thumbs.set(asset.id, url);
+    return url;
   }
 
   async _load() {
@@ -405,7 +456,16 @@ export class ReferencePackManager extends LitElement {
   async _loadDetail(packId) {
     this.detailLoading = true;
     try {
-      this.detail = await api.getReferencePack(packId);
+      const detail = await api.getReferencePack(packId);
+      if (!this.isConnected || this.detailId !== packId) return;
+      // Thumbnails load before the detail renders (the picker's
+      // precedent): the thumbs Map is not reactive, and pack item lists
+      // are short. Cached across pack switches; revoked on disconnect.
+      for (const it of detail.items ?? []) {
+        if (!this.isConnected || this.detailId !== packId) return;
+        await this._ensureThumb(it.asset);
+      }
+      this.detail = detail;
     } catch (err) {
       this.error = err.message || "Could not load the pack's items";
       if (this.detailId === packId) {
@@ -593,6 +653,14 @@ export class ReferencePackManager extends LitElement {
             return html`
               <div class="item-row">
                 <span class="item-pos">${index + 1}.</span>
+                <span class="item-thumb">
+                  ${this._thumbs.get(asset.id)
+                    ? html`
+                      <img src=${this._thumbs.get(asset.id)}
+                        alt=${asset.display_name ?? ""} />
+                    `
+                    : ""}
+                </span>
                 <span>@${asset.unique_slug ?? item.asset_id}</span>
                 <span class="hint">${asset.display_name ?? ""}</span>
                 <span class="item-role">${item.role}</span>
