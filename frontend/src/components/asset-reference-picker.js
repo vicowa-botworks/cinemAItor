@@ -1,6 +1,10 @@
 import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
-import { MAX_REFERENCES, overflowWarning, REFERENCE_ROLES } from "../reference-packs.js";
+import {
+  MAX_REFERENCES,
+  overflowWarning,
+  REFERENCE_ROLES,
+} from "../reference-packs.js";
 import {
   AUDIO_ASSET_TYPES,
   IMAGE_ASSET_TYPES,
@@ -16,7 +20,11 @@ import {
  *
  * Each selection carries an optional role + alias (D-0008): the chip shows
  * the asset with a role picker and an alias field, both forwarded with the
- * reference. Above MAX_REFERENCES the picker warns but never blocks
+ * reference. The alias persists as the pack item's alias when this picker
+ * feeds the pack manager (D-0008 decision 6); on generate surfaces the
+ * payload carries it forward but the routes' parser does not read it yet —
+ * deliberate forward-compat with the #220 label manifest, not a defect
+ * (D-0018). Above MAX_REFERENCES the picker warns but never blocks
  * (D-0008 decision 5 / D-0012 — warn-and-allow).
  *
  * Events: "change" → detail.references = [{ asset_id, role?, alias? }]
@@ -378,12 +386,18 @@ export class AssetReferencePicker extends LitElement {
           ? html`
             <div class="chips">
               ${this.selected.map((ref, index) => {
+                // The alias input below: in the pack-manager context it
+                // persists as the pack item's alias (D-0008 decision 6); on
+                // generate surfaces the payload carries it forward but the
+                // routes' parser does not read it yet — deliberate
+                // forward-compat with #220's label manifest (D-0018).
                 return html`
                   <span class="chip" key=${ref.asset_id}>
                     ${this._chipLabel(ref)}
                     <select title="Reference role"
                       .value=${ref.role ?? ""}
-                      @change=${(e) => this._updateEntry(index, { role: e.target.value })}>
+                      @change=${(e) =>
+                        this._updateEntry(index, { role: e.target.value })}>
                       <option value="">(no role)</option>
                       ${REFERENCE_ROLES.map(
                         (role) => html`<option value=${role}>${role}</option>`,
@@ -391,7 +405,8 @@ export class AssetReferencePicker extends LitElement {
                     </select>
                     <input type="text" title="Reference alias" placeholder="alias"
                       .value=${ref.alias ?? ""}
-                      @input=${(e) => this._updateEntry(index, { alias: e.target.value })} />
+                      @input=${(e) =>
+                        this._updateEntry(index, { alias: e.target.value })} />
                     <button type="button" title="Remove reference"
                       @click=${(e) => {
                         e.stopPropagation();
@@ -411,7 +426,9 @@ export class AssetReferencePicker extends LitElement {
         <div class="hint">
           The active version of each asset is used. Above ${MAX_REFERENCES}
           references you'll be warned, but generation still runs.
-          ${this.kind === "video" ? " Images, videos and audio are all accepted." : ""}
+          ${this.kind === "video"
+            ? " Images, videos and audio are all accepted."
+            : ""}
         </div>
       </div>
     `;
