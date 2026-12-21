@@ -14,7 +14,17 @@ import { api } from "../api.js";
  * (keep the old property) reverts the chips automatically — the component
  * never persists anything itself.
  *
- * Events: "packs-change" → detail = { packIds, changed: { pack, attached } }
+ * Events: "packs-change" → detail = { packIds, changed: { pack, attached } }.
+ * `changed.pack` is null when the change detached ids the readable list no
+ * longer holds (an unavailable chip): detaching one clears every unavailable
+ * id in the same event — the backend's attachment validation rejects the
+ * whole id list while any stale id remains, so a per-id detach can never
+ * succeed with a second stale id still attached.
+ *
+ * Availability: a chip whose id is missing from the readable list renders
+ * as an unavailable chip with a detach button, but only once the list has
+ * actually loaded for the current scope without error — an id is never
+ * judged unavailable from a pending or failed load.
  */
 export class ReferencePackAttach extends LitElement {
   static styles = css`
@@ -60,6 +70,10 @@ export class ReferencePackAttach extends LitElement {
     }
 
     .chip button:hover {
+      color: var(--color-error);
+    }
+
+    .chip-unavailable {
       color: var(--color-error);
     }
 
@@ -185,6 +199,35 @@ export class ReferencePackAttach extends LitElement {
     return this.packs.find((p) => p.id === id);
   }
 
+  // Whether the readable pack list can judge availability at all: loaded
+  // for the current scope and not currently failing. A pending or failed
+  // load must never turn chips into detach targets — one failed fetch
+  // would otherwise make every attached pack look unavailable.
+  _packsSettled() {
+    return !this.loading && !this.error && this._loadedFor === this.projectId;
+  }
+
+  // Detach every id the settled list reports unavailable, in one event.
+  // Generation throws on an unknown pack (expandReferencePacks) and the
+  // backend's attachment validation rejects the whole id list while any
+  // stale id remains, so these chips are a dead end per-id; clearing them
+  // together is the only complete exit. Hosts consume detail.packIds only,
+  // so changed.pack is null here.
+  _detachUnavailable() {
+    const attached = this.attached ?? [];
+    const unavailable = new Set(
+      attached.filter((id) => !this._packById(id)),
+    );
+    if (unavailable.size === 0) return;
+    const packIds = attached.filter((id) => !unavailable.has(id));
+    this.dispatchEvent(
+      new CustomEvent("packs-change", {
+        detail: { packIds, changed: { pack: null, attached: false } },
+        bubbles: true,
+      }),
+    );
+  }
+
   _togglePack(pack) {
     const isAttached = (this.attached ?? []).includes(pack.id);
     const packIds = isAttached
@@ -200,6 +243,10 @@ export class ReferencePackAttach extends LitElement {
 
   render() {
     const attached = this.attached ?? [];
+    const settled = this._packsSettled();
+    const unavailableCount = settled
+      ? attached.filter((id) => !this._packById(id)).length
+      : 0;
     return html`
       <div class="attach">
         <div class="attach-label">${this.label}</div>
@@ -209,12 +256,30 @@ export class ReferencePackAttach extends LitElement {
               ${attached.map(
                 (id) => {
                   const pack = this._packById(id);
+                  const unavailable = settled && !pack;
                   return html`
-                    <span class="chip">
-                      ${pack ? `@${pack.unique_slug}` : id}
-                      <button type="button" title="Detach"
-                        ?disabled=${this.busy}
-                        @click=${() => pack && this._togglePack(pack)}>×</button>
+                    <span class="chip ${unavailable ? "chip-unavailable" : ""}">
+                      ${pack
+                        ? `@${pack.unique_slug}`
+                        : unavailable
+                        ? `unavailable · ${id.slice(0, 8)}`
+                        : id}
+                      <button type="button"
+                        title=${pack
+                          ? "Detach"
+                          : unavailable
+                          ? unavailableCount > 1
+                            ? `Reference pack ${id} is no longer available in this scope — detaching removes all ${unavailableCount} unavailable packs from this object`
+                            : `Reference pack ${id} is no longer available in this scope — detaching removes it from this object`
+                          : "Loading the readable pack list..."}
+                        ?disabled=${this.busy || (!pack && !unavailable)}
+                        @click=${() => {
+                          if (pack) {
+                            this._togglePack(pack);
+                          } else if (unavailable) {
+                            this._detachUnavailable();
+                          }
+                        }}>×</button>
                     </span>
                   `;
                 },
@@ -237,8 +302,12 @@ export class ReferencePackAttach extends LitElement {
                 <div class="pack-row">
                   <span class="pack-name">${pack.display_name}</span>
                   <span class="pack-slug">@${pack.unique_slug}</span>
-                  <span class="scope-chip">${pack.project_id ? "project" : "global"}</span>
-                  <button type="button" class="btn-small ${isAttached ? "btn-attached" : ""}"
+                  <span class="scope-chip">${pack.project_id
+                    ? "project"
+                    : "global"}</span>
+                  <button type="button" class="btn-small ${isAttached
+                    ? "btn-attached"
+                    : ""}"
                     ?disabled=${this.busy}
                     @click=${() => this._togglePack(pack)}>
                     ${isAttached ? "Detach" : "Attach"}
