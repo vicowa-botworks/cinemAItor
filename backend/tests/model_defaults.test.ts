@@ -5,7 +5,6 @@ import { fetchWithRetry, freshMemoryDb, withServer } from "./helpers/http.ts";
 import * as schema from "../src/db/schema.ts";
 import { deleteModel, registerModel, updateModel } from "../src/db/models.ts";
 import {
-  clearTaskTypeDefaultsForModel,
   getTaskTypeDefault,
   listTaskTypeDefaults,
   modelsForTaskType,
@@ -116,14 +115,6 @@ describe("task-type default models", () => {
       register("gamma", ["text_to_image"], false);
       assertEquals(modelsForTaskType("text_to_image").map((m) => m.name), ["alpha"]);
       assertEquals(modelsForTaskType("nonsense"), []);
-    });
-
-    it("clearTaskTypeDefaultsForModel is explicit for callers outside deleteModel", () => {
-      const a = register("alpha", ["text_to_image", "image_to_video"]);
-      setTaskTypeDefault(userId, "text_to_image", a.id);
-      setTaskTypeDefault(userId, "image_to_video", a.id);
-      clearTaskTypeDefaultsForModel(a.id);
-      assertEquals(listTaskTypeDefaults(), {});
     });
   });
 

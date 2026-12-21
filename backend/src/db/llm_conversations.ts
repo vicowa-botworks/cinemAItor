@@ -280,8 +280,10 @@ export function getConversation(
   };
 }
 
-/** Remove a conversation and its messages. FK enforcement is off, so the
- *  message rows are deleted explicitly. */
+/** Remove a conversation and its messages. The schema owns this path:
+ *  llm_messages.conversation_id declares ON DELETE CASCADE (migration 0036
+ *  rebuilt the table), so deleting the conversation row carries its messages
+ *  — there is no explicit child delete. */
 export function deleteConversation(
   id: string,
   userId: number,
@@ -289,13 +291,5 @@ export function deleteConversation(
 ): void {
   requireConversation(id, userId, isAdmin);
   const db = getDb();
-  db.exec("BEGIN");
-  try {
-    db.prepare("DELETE FROM llm_messages WHERE conversation_id = ?").run(id);
-    db.prepare("DELETE FROM llm_conversations WHERE id = ?").run(id);
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  db.prepare("DELETE FROM llm_conversations WHERE id = ?").run(id);
 }

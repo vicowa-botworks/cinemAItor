@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it } from "@std/testing/bdd";
-import { assertEquals } from "@std/assert";
-import { closeDb } from "../src/db/database.ts";
+import { assert, assertEquals } from "@std/assert";
+import { closeDb, getDb } from "../src/db/database.ts";
 import { createUser } from "../src/db/schema.ts";
 import { hashPassword } from "../src/services/password.ts";
 import {
@@ -165,9 +165,20 @@ describe("llm conversations (repository)", () => {
   it("deleting a conversation removes its messages", async () => {
     const uid = await userA();
     turn("conv-1", uid);
+    const db = getDb();
+    const messageCount = () =>
+      (db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM llm_messages WHERE conversation_id = 'conv-1'",
+        )
+        .get() as { n: number }).n;
+    assert(messageCount() > 0, "the turn should have logged message rows");
     deleteConversation("conv-1", uid, true);
     assertEquals(listConversations(uid, true).length, 0);
     expectNotFound(() => getConversation("conv-1", uid, true));
+    // The schema owns this path: the messages went with the conversation
+    // through ON DELETE CASCADE (migration 0036), not an explicit delete.
+    assertEquals(messageCount(), 0);
   });
 });
 
