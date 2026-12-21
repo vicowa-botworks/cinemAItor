@@ -504,9 +504,24 @@ export class ReferencePackManager extends LitElement {
       await this._loadDetail(packId);
     } catch (err) {
       // Partial adds may have landed before the failure (e.g. an alias
-      // conflict mid-batch) — refresh so the list shows the real state.
+      // conflict mid-batch) — refresh so the list shows the real state,
+      // then intersect the draft against the refreshed items: the pack
+      // carries no unique constraint on (pack_id, asset_id), so a retry
+      // must not re-POST entries that already landed. What stays in the
+      // draft is exactly the entries that failed or were never attempted.
       this.error = err.message || "Could not add the items";
-      await this._loadDetail(packId).catch(() => {});
+      try {
+        await this._loadDetail(packId);
+        const landed = new Set(
+          (this.detail?.items ?? []).map((item) => item.asset_id),
+        );
+        this.itemDraft = this.itemDraft.filter(
+          (ref) => !landed.has(ref.asset_id),
+        );
+      } catch {
+        // The refresh itself failed — keep the draft as-is rather than
+        // guess what landed.
+      }
     } finally {
       this.addingItems = false;
     }
