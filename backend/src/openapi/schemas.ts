@@ -3276,6 +3276,162 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       tools: { type: "array", items: { $ref: "#/components/schemas/McpTool" } },
     },
   },
+  /**
+   * Reference pack role vocabulary — keep in sync with REFERENCE_ROLES in
+   * backend/src/db/reference_packs.ts (the single source of truth; adopted
+   * verbatim from the BExplains RefPacks ecosystem, DECISIONS/D-0008).
+   */
+  ReferencePackItem: {
+    type: "object",
+    required: ["id", "pack_id", "asset_id", "role", "position"],
+    properties: {
+      id: { type: "string" },
+      pack_id: { type: "string" },
+      asset_id: { type: "string" },
+      role: {
+        type: "string",
+        enum: [
+          "subject",
+          "character",
+          "item",
+          "outfit",
+          "location",
+          "style",
+          "reference",
+          "motion",
+          "video",
+          "audio",
+        ],
+        description: "Canonical role tag (stored lowercase)",
+      },
+      alias: {
+        type: ["string", "null"],
+        description: "Optional human-facing tag, unique per pack case-insensitively",
+      },
+      position: { type: "integer", description: "1-based order within the pack" },
+    },
+  },
+  ReferencePackItemDetail: {
+    allOf: [
+      { $ref: "#/components/schemas/ReferencePackItem" },
+      {
+        type: "object",
+        required: ["asset"],
+        properties: {
+          asset: {
+            type: "object",
+            required: ["id", "unique_slug", "display_name", "asset_type", "status"],
+            properties: {
+              id: { type: "string" },
+              unique_slug: { type: "string" },
+              display_name: { type: "string" },
+              asset_type: { type: "string" },
+              status: {
+                type: "string",
+                description: "Asset status — 'deleted' members are reported as broken at expansion",
+              },
+              active_version_id: { type: ["string", "null"] },
+              version_number: { type: ["integer", "null"] },
+            },
+          },
+        },
+      },
+    ],
+  },
+  ReferencePack: {
+    type: "object",
+    required: ["id", "unique_slug", "display_name", "created_at", "updated_at"],
+    properties: {
+      id: { type: "string" },
+      project_id: {
+        type: ["string", "null"],
+        description: "null = global pack (readable by anyone; creator/admin mutate)",
+      },
+      unique_slug: { type: "string" },
+      display_name: { type: "string" },
+      description: { type: ["string", "null"] },
+      created_by_user_id: { type: ["integer", "null"] },
+      created_at: isoDate,
+      updated_at: isoDate,
+    },
+  },
+  ReferencePackDetail: {
+    allOf: [
+      { $ref: "#/components/schemas/ReferencePack" },
+      {
+        type: "object",
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            items: { $ref: "#/components/schemas/ReferencePackItemDetail" },
+            description: "The pack's items in position order, each with asset identity",
+          },
+        },
+      },
+    ],
+  },
+  ReferencePackCreateRequest: {
+    type: "object",
+    required: ["unique_slug", "display_name"],
+    properties: {
+      unique_slug: {
+        type: "string",
+        description: "Globally unique across packs; same rules as asset slugs",
+      },
+      display_name: { type: "string" },
+      description: { type: ["string", "null"] },
+      project_id: {
+        type: ["string", "null"],
+        description: "Omit or null for a global pack; a project id requires write on it",
+      },
+    },
+  },
+  ReferencePackUpdateRequest: {
+    type: "object",
+    properties: {
+      display_name: { type: "string" },
+      description: { type: ["string", "null"] },
+    },
+    description: "All fields optional; the slug is immutable.",
+  },
+  ReferencePackItemCreateRequest: {
+    type: "object",
+    required: ["asset_id", "role"],
+    properties: {
+      asset_id: { type: "string", description: "Must be an asset the caller can read" },
+      role: {
+        type: "string",
+        enum: [
+          "subject",
+          "character",
+          "item",
+          "outfit",
+          "location",
+          "style",
+          "reference",
+          "motion",
+          "video",
+          "audio",
+        ],
+        description: "Case-insensitive; stored canonical lowercase",
+      },
+      alias: {
+        type: "string",
+        description: "Optional; unique per pack case-insensitively (409 on clash)",
+      },
+    },
+  },
+  ReferencePackItemUpdateRequest: {
+    type: "object",
+    required: ["position"],
+    properties: {
+      position: {
+        type: "integer",
+        description: "New 1-based position; the item at the target position swaps back",
+      },
+    },
+  },
 };
 
 /** Tag descriptions shown in Swagger UI's tag list. */
@@ -3300,6 +3456,7 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   scripts: "Movie scripts: versioned Fountain-lite screenplays (edit + generation history)",
   prompts: "Versioned prompts per creative scope",
   references: "@reference parsing, audit and repair",
+  reference_packs: "Reference packs: named, role-tagged asset sets reusable across generations",
   timelines: "Timelines, tracks, items, markers, snapshots, scoring",
   diagnostics: "Hardware, storage, logs, backups, diagnostics",
   llm: "LLM assistant: endpoint settings, chat, creative assist, Model Copilot",

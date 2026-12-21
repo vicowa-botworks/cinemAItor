@@ -22,6 +22,7 @@ import { skillsRouter } from "@cinemaItor/routes/skills.ts";
 import { templateRouter } from "@cinemaItor/routes/templates.ts";
 import { promptRouter } from "@cinemaItor/routes/prompts.ts";
 import { referenceRouter } from "@cinemaItor/routes/references.ts";
+import { referencePackRouter } from "@cinemaItor/routes/reference-packs.ts";
 import { healthRouter } from "@cinemaItor/routes/health.ts";
 import { router as openApiRouter } from "@cinemaItor/routes/openapi.ts";
 import { type AppConfig, loadConfig } from "@cinemaItor/config.ts";
@@ -127,6 +128,7 @@ export function createApp(
   app.use(scriptsRouter.routes());
   app.use(promptRouter.routes());
   app.use(referenceRouter.routes());
+  app.use(referencePackRouter.routes());
   app.use(openApiRouter.routes());
   app.use(healthRouter.allowedMethods());
   app.use(authRouter.allowedMethods());
@@ -149,6 +151,7 @@ export function createApp(
   app.use(scriptsRouter.allowedMethods());
   app.use(promptRouter.allowedMethods());
   app.use(referenceRouter.allowedMethods());
+  app.use(referencePackRouter.allowedMethods());
   app.use(openApiRouter.allowedMethods());
 
   return app;
