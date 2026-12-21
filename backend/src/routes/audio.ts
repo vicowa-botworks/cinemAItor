@@ -36,6 +36,7 @@ import {
   generateAudio,
   generateSubtitles,
 } from "@cinemaItor/services/creative_generation.ts";
+import { parseReferenceInputs } from "@cinemaItor/services/asset_generation.ts";
 import { requestAudioCleanup } from "@cinemaItor/services/audio_cleanup.ts";
 import {
   badRequest,
@@ -129,6 +130,9 @@ export const audioRouter = new Router()
       settings: raw.settings && typeof raw.settings === "object"
         ? raw.settings as Record<string, unknown>
         : undefined,
+      references: parseReferenceInputs(raw.references),
+      pack_id: typeof raw.pack_id === "string" ? raw.pack_id : undefined,
+      quality_profile: raw.quality_profile,
     });
     ctx.response.status = 202;
     ctx.response.body = result;

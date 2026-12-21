@@ -46,6 +46,7 @@ import {
 } from "@cinemaItor/db/timelines.ts";
 import { listPanels, listStoryboards } from "@cinemaItor/db/storyboards.ts";
 import { generateAudio } from "@cinemaItor/services/creative_generation.ts";
+import { parseReferenceInputs } from "@cinemaItor/services/asset_generation.ts";
 import { type ScoreInput, suggestScore } from "@cinemaItor/services/score_suggestion.ts";
 import { badRequest, notFound, unauthorized } from "@cinemaItor/errors.ts";
 import type { OperationMeta } from "@cinemaItor/openapi/types.ts";
@@ -713,6 +714,9 @@ export const timelineRouter = new Router()
         project_id: timeline.project_id,
         model_id: modelId,
         device: body.device,
+        references: parseReferenceInputs(body.references),
+        pack_id: optionalString(body, "pack_id"),
+        quality_profile: body.quality_profile,
       });
       ctx.response.status = 202;
       ctx.response.body = {
@@ -1066,6 +1070,21 @@ export const openApiOps: Record<string, OperationMeta> = {
           prompt: { type: "string" },
           model_id: { type: "string" },
           device: deviceProperty(),
+          references: {
+            type: "array",
+            description: "Body-level reference assets for the music job. No count cap " +
+              "(D-0008 decision 5).",
+            items: ref("AssetReference"),
+          },
+          pack_id: {
+            type: "string",
+            description: "Ad-hoc reference pack expanded into the job inputs (D-0011).",
+          },
+          quality_profile: {
+            type: "string",
+            enum: ["draft", "production"],
+            description: "Quality profile override (docs/generation_profiles.md)",
+          },
         },
       },
     },
@@ -1086,6 +1105,11 @@ export const openApiOps: Record<string, OperationMeta> = {
                 job_type: { type: "string" },
                 asset_id: { type: "string" },
                 model_id: { type: "string" },
+                warnings: {
+                  type: "array",
+                  items: { type: "string" },
+                  description: "Reference-pack expansion warnings (D-0011)",
+                },
               },
             },
           },

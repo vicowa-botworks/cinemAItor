@@ -827,6 +827,23 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
         minimum: 1,
         description: "Defaults to the asset's active version",
       },
+      role: {
+        type: "string",
+        enum: [
+          "subject",
+          "character",
+          "item",
+          "outfit",
+          "location",
+          "style",
+          "reference",
+          "motion",
+          "video",
+          "audio",
+        ],
+        description: "Canonical reference role; lands in the job's reference_roles_json " +
+          "(keyed by the asset's alias, slug fallback).",
+      },
     },
   },
 
@@ -863,10 +880,17 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       },
       references: {
         type: "array",
-        maxItems: 15,
-        description: "Reference assets (image, video, or audio files). Each maps to a " +
-          "workflow {{input:<i>}} slot of matching media kind (ComfyUI models).",
+        description: "Reference assets (image, video, or audio files), in the given order. " +
+          "Each maps to a workflow {{input:<i>}} slot of matching media kind (ComfyUI " +
+          "models). No count cap (D-0008 decision 5): reference packs may carry more " +
+          "references than a UI picker would offer.",
         items: ref("AssetReference"),
+      },
+      pack_id: {
+        type: "string",
+        description: "Ad-hoc reference pack: its items expand into the job inputs after " +
+          "the explicit references, resolved through their current active versions " +
+          "(D-0011).",
       },
       device: deviceProperty(),
       profile: profileProperty(),
@@ -912,10 +936,16 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       },
       references: {
         type: "array",
-        maxItems: 15,
-        description: "Reference assets (image, video, or audio files). Each maps to a " +
-          "workflow {{input:<i>}} slot of matching media kind (ComfyUI models).",
+        description: "Reference assets (image, video, or audio files), in the given order, " +
+          "after the current version when include_current is set. No count cap " +
+          "(D-0008 decision 5).",
         items: ref("AssetReference"),
+      },
+      pack_id: {
+        type: "string",
+        description: "Ad-hoc reference pack: its items expand into the job inputs after " +
+          "the explicit references (the current version itself is skipped), resolved " +
+          "through their current active versions (D-0011).",
       },
       device: deviceProperty(),
       profile: profileProperty(),
@@ -948,6 +978,11 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       },
       asset_id: { type: "string", description: "The target asset" },
       model_id: { type: "string" },
+      warnings: {
+        type: "array",
+        items: { type: "string" },
+        description: "Reference-pack expansion warnings (skipped dangling items, D-0011)",
+      },
     },
   },
 
@@ -1057,6 +1092,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       "timeline_items",
       "panels",
       "shots",
+      "reference_packs",
       "totals",
     ],
     properties: {
@@ -1149,6 +1185,29 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
           },
         },
       },
+      reference_packs: {
+        type: "array",
+        items: {
+          type: "object",
+          required: [
+            "pack_id",
+            "pack_name",
+            "pack_slug",
+            "item_id",
+            "role",
+            "position",
+          ],
+          properties: {
+            pack_id: { type: "string" },
+            pack_name: { type: "string" },
+            pack_slug: { type: "string" },
+            item_id: { type: "string" },
+            role: { type: "string" },
+            alias: { type: ["string", "null"] },
+            position: { type: "integer" },
+          },
+        },
+      },
       totals: {
         type: "object",
         required: [
@@ -1156,6 +1215,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
           "timeline_items",
           "panels",
           "shots",
+          "reference_packs",
           "total",
         ],
         properties: {
@@ -1163,6 +1223,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
           timeline_items: { type: "integer" },
           panels: { type: "integer" },
           shots: { type: "integer" },
+          reference_packs: { type: "integer" },
           total: { type: "integer" },
         },
       },
@@ -1186,6 +1247,23 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       seed: { type: "string" },
       device: deviceProperty(),
       settings: { type: "object", additionalProperties: true },
+      references: {
+        type: "array",
+        description: "Reference assets (image, video, or audio files), in the given order. " +
+          "No count cap (D-0008 decision 5).",
+        items: ref("AssetReference"),
+      },
+      pack_id: {
+        type: "string",
+        description: "Ad-hoc reference pack: its items expand into the job inputs, resolved " +
+          "through their current active versions (D-0011).",
+      },
+      quality_profile: {
+        type: "string",
+        enum: ["draft", "production"],
+        description: "Quality profile override merged over the model's default_settings " +
+          "(docs/generation_profiles.md)",
+      },
     },
   },
 
@@ -1201,6 +1279,11 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       },
       asset_id: { type: "string", description: "The fresh audio asset" },
       model_id: { type: "string" },
+      warnings: {
+        type: "array",
+        items: { type: "string" },
+        description: "Reference-pack expansion warnings (skipped dangling items, D-0011)",
+      },
     },
   },
 

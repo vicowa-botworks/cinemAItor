@@ -23,6 +23,7 @@ import { getProjectAccessible } from "@cinemaItor/db/projects.ts";
 import { getLatestPromptVersionFor } from "@cinemaItor/db/prompt_versions.ts";
 import { listPanels, listStoryboards } from "@cinemaItor/db/storyboards.ts";
 import { batchGenerateScene, generateScene } from "@cinemaItor/services/creative_generation.ts";
+import { parseReferenceInputs } from "@cinemaItor/services/asset_generation.ts";
 import { analyzeContinuity, type ContinuityInput } from "@cinemaItor/services/continuity.ts";
 import { badRequest, notFound, unauthorized } from "@cinemaItor/errors.ts";
 import type { OperationMeta } from "@cinemaItor/openapi/types.ts";
@@ -304,6 +305,9 @@ export const sceneRouter = new Router()
       seed: optionalString(body, "seed"),
       device: body.device,
       settings: optionalJsonObject(body, "settings"),
+      references: parseReferenceInputs(body.references),
+      pack_id: optionalString(body, "pack_id"),
+      quality_profile: body.quality_profile,
     });
     ctx.response.status = 202;
     ctx.response.body = result;
@@ -316,6 +320,9 @@ export const sceneRouter = new Router()
       seed: optionalString(body, "seed"),
       device: body.device,
       settings: optionalJsonObject(body, "settings"),
+      references: parseReferenceInputs(body.references),
+      pack_id: optionalString(body, "pack_id"),
+      quality_profile: body.quality_profile,
     });
     ctx.response.status = 202;
     ctx.response.body = result;
@@ -537,6 +544,22 @@ export const openApiOps: Record<string, OperationMeta> = {
           seed: { type: "string" },
           device: deviceProperty(),
           settings: { type: "object", additionalProperties: true },
+          references: {
+            type: "array",
+            description: "Body-level reference assets, after the scene prompt's @references. " +
+              "No count cap (D-0008 decision 5).",
+            items: ref("AssetReference"),
+          },
+          pack_id: {
+            type: "string",
+            description: "Ad-hoc reference pack expanded into the job inputs after the " +
+              "explicit references (D-0011). The scene's own attached packs always apply.",
+          },
+          quality_profile: {
+            type: "string",
+            enum: ["draft", "production"],
+            description: "Quality profile override (docs/generation_profiles.md)",
+          },
         },
       },
     },
@@ -558,6 +581,22 @@ export const openApiOps: Record<string, OperationMeta> = {
           seed: { type: "string" },
           device: deviceProperty(),
           settings: { type: "object", additionalProperties: true },
+          references: {
+            type: "array",
+            description: "Body-level reference assets for every shot job, after each shot's " +
+              "(or the scene's) prompt @references. No count cap (D-0008 decision 5).",
+            items: ref("AssetReference"),
+          },
+          pack_id: {
+            type: "string",
+            description: "Ad-hoc reference pack expanded into every shot job (D-0011). Each " +
+              "shot's (or the scene's) own attached packs always apply.",
+          },
+          quality_profile: {
+            type: "string",
+            enum: ["draft", "production"],
+            description: "Quality profile override (docs/generation_profiles.md)",
+          },
         },
       },
     },
