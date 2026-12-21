@@ -43,8 +43,9 @@ CREATE TABLE IF NOT EXISTS task_type_defaults (
 One row per task type, so "set the default" is an UPSERT that naturally replaces the previous choice
 — two models can never both claim to be the default for a task.
 
-FK enforcement is off in this app (see `deleteModel`), so `deleteModel()` clears the model's default
-rows explicitly. Disabling a model or editing its task types deliberately leaves the row in place
+`task_type_defaults.model_id` declares `REFERENCES models(id) ON DELETE CASCADE` (migration 0036
+rebuilt the table), so `deleteModel()` clears a removed model's default rows by the schema — no
+explicit cleanup. Disabling a model or editing its task types deliberately leaves the row in place
 (resolution skips it; re-enabling restores the choice).
 
 **Project overrides** reuse the existing `projects.default_model_preferences_json`, now given a real
@@ -66,7 +67,6 @@ accepted, matching model registration). Malformed JSON or an unknown shape is a 
 | `listTaskTypeDefaults()`                                | `{ [taskType]: modelId }` for every stored row                                                                                                                                                                                           |
 | `getTaskTypeDefault(taskType)`                          | model id or `null`                                                                                                                                                                                                                       |
 | `setTaskTypeDefault(userId, taskType, modelId \| null)` | validates the task type; when `modelId` is non-null the model must exist, be enabled and support the task (400 otherwise); `null` deletes the row; returns `{ task_type, model_id }`; audits `model.default.set` / `model.default.clear` |
-| `clearTaskTypeDefaultsForModel(modelId)`                | called by `deleteModel`                                                                                                                                                                                                                  |
 | `projectModelPreferences(project)`                      | parsed, canonical-keyed map from the project row; malformed JSON → `{}`                                                                                                                                                                  |
 | `resolveDefaultModel(taskType, preferences?)`           | the default model the request would get: project entry → global row → `null`; validates each candidate (exists + enabled + supports the task) and skips invalid ones                                                                     |
 
@@ -147,8 +147,8 @@ instead of accepting any JSON.
 
 ## Tests
 
-- `migrations.test.ts`: 0032 filename in both lists, `task_type_defaults` in the table list, and
-  `schema_migrations` count 32
+- `migrations.test.ts`: 0032 filename in both lists, `task_type_defaults` in the table list, and the
+  `schema_migrations` count
 - `model_defaults.test.ts`
   - registry defaults: set / replace / clear one-per-task-type; dashed alias normalized; unknown
     task type rejected; a model that cannot serve the task rejected; `deleteModel` clears the row; a

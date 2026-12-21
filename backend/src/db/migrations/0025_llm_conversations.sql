@@ -26,8 +26,11 @@ CREATE INDEX IF NOT EXISTS idx_llm_conversations_user
 -- llm_messages: append-only log. role is 'user' or 'assistant' (one row per
 -- side of an exchange) or 'event' (a proposal outcome: content holds
 -- 'approved' | 'rejected', proposal_id points at the proposal from the
--- assistant row's proposals_json). FK enforcement is off, so
--- deleteConversation() removes the message rows explicitly.
+-- assistant row's proposals_json). This original migration's FK declares no
+-- ON DELETE CASCADE and deleteConversation() removed the message rows
+-- explicitly; migration 0036 rebuilt the table with ON DELETE CASCADE, so a
+-- conversation delete now carries its messages by the schema. (Comment-only
+-- correction; the applied change is migration 0036.)
 CREATE TABLE IF NOT EXISTS llm_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   conversation_id TEXT NOT NULL REFERENCES llm_conversations(id),
