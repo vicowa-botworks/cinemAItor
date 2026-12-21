@@ -1,6 +1,7 @@
 import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
 import "./ref-input.js";
+import "./reference-pack-attach.js";
 import { creativeAssetIds, forgetCreativeAssetIds } from "../creative-assets.js";
 import "./audio-dialog.js";
 import "./ai-assist-dialog.js";
@@ -548,6 +549,16 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
                     Enhance prompt with AI
                   </button>
                 </div>
+                <div class="field">
+                  <reference-pack-attach
+                    .projectId=${s.project_id ?? null}
+                    .attached=${s.reference_pack_ids ?? []}
+                    .busy=${this.busy}
+                    @packs-change=${this._onScenePacksChange}></reference-pack-attach>
+                  <span class="hint" style="font-size:11px;color:var(--color-text-muted);">
+                    Attached packs expand into every scene/shot generation run.
+                  </span>
+                </div>
                 <div class="check-row">
                   <label class="check">
                     <input type="checkbox" .checked=${this._enhancePrefs
@@ -745,6 +756,13 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
                   type="text"
                   .value=${String(d.notes ?? "")}
                   @input=${(e) => this._setShotField("notes", e.target.value)}>
+              </div>
+              <div class="field wide">
+                <reference-pack-attach
+                  .projectId=${this.scene?.project_id ?? null}
+                  .attached=${shot.reference_pack_ids ?? []}
+                  .busy=${this.busy}
+                  @packs-change=${(e) => this._onShotPacksChange(shot, e)}></reference-pack-attach>
               </div>
             </div>
             <div class="shot-actions">
@@ -947,6 +965,31 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
       await api.updateScene(this._sceneId, patch);
     } catch (err) {
       this.error = err.message || "Failed to save scene.";
+    }
+  }
+
+  // Pack attach/detach saves immediately (like the scene name/status); on
+  // failure this.scene stays untouched, so the chips revert by themselves.
+  async _onScenePacksChange(e) {
+    this.error = "";
+    try {
+      this.scene = await api.updateScene(this._sceneId, {
+        reference_pack_ids: e.detail?.packIds ?? [],
+      });
+    } catch (err) {
+      this.error = err.message || "Failed to save reference packs.";
+    }
+  }
+
+  async _onShotPacksChange(shot, e) {
+    this.error = "";
+    try {
+      const updated = await api.updateShot(this._sceneId, shot.id, {
+        reference_pack_ids: e.detail?.packIds ?? [],
+      });
+      this.shots = this.shots.map((s) => (s.id === shot.id ? updated : s));
+    } catch (err) {
+      this.error = err.message || "Failed to save shot reference packs.";
     }
   }
 

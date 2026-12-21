@@ -13,6 +13,7 @@ import "./components/asset-generate.js";
 import "./components/asset-reference-picker.js";
 import "./components/reference-pack-picker.js";
 import "./components/reference-pack-manager.js";
+import "./components/reference-pack-attach.js";
 import "./components/ref-input.js";
 import "./components/prompt-editor.js";
 import "./components/model-manager.js";

@@ -1,6 +1,7 @@
 import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
 import "./ref-input.js";
+import "./reference-pack-attach.js";
 import { creativeAssetIds, forgetCreativeAssetIds } from "../creative-assets.js";
 import { VramGuard } from "./vram-guard.js";
 import { reconcilePreviews } from "./preview-reconcile.js";
@@ -653,6 +654,12 @@ export class StoryboardDetail extends MovieDemoHost(
                       Jobs
                     </a>
                   </div>
+                  <reference-pack-attach
+                    .projectId=${this.board?.project_id ?? null}
+                    .attached=${panel.reference_pack_ids ?? []}
+                    .busy=${this.saving || busy}
+                    @packs-change=${(e) =>
+                      this._onPanelPacksChange(panel, e)}></reference-pack-attach>
                 </div>
               </div>
 
@@ -925,6 +932,21 @@ export class StoryboardDetail extends MovieDemoHost(
       this.notice = "Prompt saved.";
     } catch (err) {
       this.error = err.message || "Failed to save prompt.";
+    }
+  }
+
+  // Pack attach/detach saves immediately (like the panel prompt); on
+  // failure the panels list stays untouched, so the chips revert.
+  async _onPanelPacksChange(panel, e) {
+    this.error = "";
+    this.notice = null;
+    try {
+      const updated = await api.updatePanel(this._boardId, panel.id, {
+        reference_pack_ids: e.detail?.packIds ?? [],
+      });
+      this.panels = this.panels.map((p) => (p.id === panel.id ? updated : p));
+    } catch (err) {
+      this.error = err.message || "Failed to save panel reference packs.";
     }
   }
 
