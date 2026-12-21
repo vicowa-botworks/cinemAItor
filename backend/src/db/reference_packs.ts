@@ -272,22 +272,30 @@ export function deletePack(userId: number, id: string): boolean {
   // packs; creator-or-admin for global packs).
   if (!hasPackPermission(userId, id, "admin")) return false;
   const db = getDb();
+  let detached = { scenes: 0, shots: 0, panels: 0 };
   db.exec("BEGIN");
   try {
     (db.prepare("DELETE FROM reference_packs WHERE id = ?").run as (
       ...params: unknown[]
     ) => unknown)(id);
-    const detached = detachPackFromAttachments(db, id);
+    detached = detachPackFromAttachments(db, id);
     db.exec("COMMIT");
-    logAudit(userId, "reference_pack.delete", "reference_pack", id, {
-      detached_scenes: detached.scenes,
-      detached_shots: detached.shots,
-      detached_panels: detached.panels,
-    });
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
   }
+  // The audit runs after the commit, outside the guarded block (D-0024).
+  // Inside the try it sat after COMMIT, so a failing audit insert reached
+  // the catch's ROLLBACK with no transaction active — measured against
+  // @db/sqlite 0.13.0 that raises "cannot rollback - no transaction is
+  // active" over the real error, and the already-committed delete surfaced
+  // as a 500 with a phantom cause. COMMIT as the last throwable statement
+  // in the try matches every other transaction block in this codebase.
+  logAudit(userId, "reference_pack.delete", "reference_pack", id, {
+    detached_scenes: detached.scenes,
+    detached_shots: detached.shots,
+    detached_panels: detached.panels,
+  });
   return true;
 }
 
