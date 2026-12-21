@@ -21,6 +21,7 @@ import {
 } from "./asset-generation.js";
 import { VramGuard } from "./vram-guard.js";
 import "./reference-pack-picker.js";
+import "./reference-label-map.js";
 import { expandPackIntoSelection } from "../reference-packs.js";
 
 /**
@@ -802,6 +803,8 @@ export class AssetGenerate extends VramGuard(LitElement) {
               : ""}
           </div>
         </div>
+
+        <reference-label-map .references=${this.references}></reference-label-map>
 
         <div class="assist-block">
           <div class="assist-top">
