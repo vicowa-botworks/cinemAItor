@@ -73,6 +73,8 @@ const ALL_TABLES = [
   "workflows",
   "movie_scripts",
   "smoke_test_runs",
+  "reference_packs",
+  "reference_pack_items",
 ];
 
 export function resetDb(): void {

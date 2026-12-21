@@ -827,6 +827,23 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
         minimum: 1,
         description: "Defaults to the asset's active version",
       },
+      role: {
+        type: "string",
+        enum: [
+          "subject",
+          "character",
+          "item",
+          "outfit",
+          "location",
+          "style",
+          "reference",
+          "motion",
+          "video",
+          "audio",
+        ],
+        description: "Canonical reference role; lands in the job's reference_roles_json " +
+          "(keyed by the asset's alias, slug fallback).",
+      },
     },
   },
 
@@ -863,10 +880,17 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       },
       references: {
         type: "array",
-        maxItems: 15,
-        description: "Reference assets (image, video, or audio files). Each maps to a " +
-          "workflow {{input:<i>}} slot of matching media kind (ComfyUI models).",
+        description: "Reference assets (image, video, or audio files), in the given order. " +
+          "Each maps to a workflow {{input:<i>}} slot of matching media kind (ComfyUI " +
+          "models). No count cap (D-0008 decision 5): reference packs may carry more " +
+          "references than a UI picker would offer.",
         items: ref("AssetReference"),
+      },
+      pack_id: {
+        type: "string",
+        description: "Ad-hoc reference pack: its items expand into the job inputs after " +
+          "the explicit references, resolved through their current active versions " +
+          "(D-0011).",
       },
       device: deviceProperty(),
       profile: profileProperty(),
@@ -912,10 +936,16 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       },
       references: {
         type: "array",
-        maxItems: 15,
-        description: "Reference assets (image, video, or audio files). Each maps to a " +
-          "workflow {{input:<i>}} slot of matching media kind (ComfyUI models).",
+        description: "Reference assets (image, video, or audio files), in the given order, " +
+          "after the current version when include_current is set. No count cap " +
+          "(D-0008 decision 5).",
         items: ref("AssetReference"),
+      },
+      pack_id: {
+        type: "string",
+        description: "Ad-hoc reference pack: its items expand into the job inputs after " +
+          "the explicit references (the current version itself is skipped), resolved " +
+          "through their current active versions (D-0011).",
       },
       device: deviceProperty(),
       profile: profileProperty(),
@@ -948,6 +978,11 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       },
       asset_id: { type: "string", description: "The target asset" },
       model_id: { type: "string" },
+      warnings: {
+        type: "array",
+        items: { type: "string" },
+        description: "Reference-pack expansion warnings (skipped dangling items, D-0011)",
+      },
     },
   },
 
@@ -1057,6 +1092,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       "timeline_items",
       "panels",
       "shots",
+      "reference_packs",
       "totals",
     ],
     properties: {
@@ -1149,6 +1185,29 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
           },
         },
       },
+      reference_packs: {
+        type: "array",
+        items: {
+          type: "object",
+          required: [
+            "pack_id",
+            "pack_name",
+            "pack_slug",
+            "item_id",
+            "role",
+            "position",
+          ],
+          properties: {
+            pack_id: { type: "string" },
+            pack_name: { type: "string" },
+            pack_slug: { type: "string" },
+            item_id: { type: "string" },
+            role: { type: "string" },
+            alias: { type: ["string", "null"] },
+            position: { type: "integer" },
+          },
+        },
+      },
       totals: {
         type: "object",
         required: [
@@ -1156,6 +1215,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
           "timeline_items",
           "panels",
           "shots",
+          "reference_packs",
           "total",
         ],
         properties: {
@@ -1163,6 +1223,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
           timeline_items: { type: "integer" },
           panels: { type: "integer" },
           shots: { type: "integer" },
+          reference_packs: { type: "integer" },
           total: { type: "integer" },
         },
       },
@@ -1186,6 +1247,23 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       seed: { type: "string" },
       device: deviceProperty(),
       settings: { type: "object", additionalProperties: true },
+      references: {
+        type: "array",
+        description: "Reference assets (image, video, or audio files), in the given order. " +
+          "No count cap (D-0008 decision 5).",
+        items: ref("AssetReference"),
+      },
+      pack_id: {
+        type: "string",
+        description: "Ad-hoc reference pack: its items expand into the job inputs, resolved " +
+          "through their current active versions (D-0011).",
+      },
+      quality_profile: {
+        type: "string",
+        enum: ["draft", "production"],
+        description: "Quality profile override merged over the model's default_settings " +
+          "(docs/generation_profiles.md)",
+      },
     },
   },
 
@@ -1201,6 +1279,11 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       },
       asset_id: { type: "string", description: "The fresh audio asset" },
       model_id: { type: "string" },
+      warnings: {
+        type: "array",
+        items: { type: "string" },
+        description: "Reference-pack expansion warnings (skipped dangling items, D-0011)",
+      },
     },
   },
 
@@ -1410,6 +1493,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       shot_number: { type: "string" },
       description: { type: "string" },
       prompt: { type: "string" },
+      reference_pack_ids: { type: "array", items: { type: "string" } },
       duration: { type: "number" },
       camera_settings: { type: "object", additionalProperties: true },
       mood: { type: "string" },
@@ -1445,6 +1529,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
           shot_number: { type: ["string", "null"] },
           description: { type: ["string", "null"] },
           prompt_version_id: { type: ["string", "null"] },
+          reference_pack_ids: { type: "array", items: { type: "string" } },
           duration: { type: ["number", "null"] },
           camera_settings: {
             type: ["object", "null"],
@@ -1519,6 +1604,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       name: { type: "string" },
       description: { type: ["string", "null"] },
       prompt_version_id: { type: ["string", "null"] },
+      reference_pack_ids: { type: "array", items: { type: "string" } },
       status: { type: "string" },
       target_duration: { type: ["number", "null"] },
       aspect_ratio_override: { type: ["string", "null"] },
@@ -1540,6 +1626,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       storyboard_id: { type: "string" },
       description: { type: "string" },
       prompt: { type: "string" },
+      reference_pack_ids: { type: "array", items: { type: "string" } },
       status: { type: "string" },
       target_duration: { type: "number" },
       aspect_ratio_override: { type: "string" },
@@ -1576,6 +1663,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       shot_order: { type: "integer" },
       name: { type: "string" },
       prompt: { type: "string" },
+      reference_pack_ids: { type: "array", items: { type: "string" } },
       duration: { type: "number" },
       camera_settings: { type: "object", additionalProperties: true },
       status: { type: "string" },
@@ -1595,6 +1683,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
           shot_order: { type: "integer" },
           name: { type: ["string", "null"] },
           prompt_version_id: { type: ["string", "null"] },
+          reference_pack_ids: { type: "array", items: { type: "string" } },
           duration: { type: ["number", "null"] },
           camera_settings: {
             type: ["object", "null"],
@@ -3276,6 +3365,162 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       tools: { type: "array", items: { $ref: "#/components/schemas/McpTool" } },
     },
   },
+  /**
+   * Reference pack role vocabulary — keep in sync with REFERENCE_ROLES in
+   * backend/src/db/reference_packs.ts (the single source of truth; adopted
+   * verbatim from the BExplains RefPacks ecosystem, DECISIONS/D-0008).
+   */
+  ReferencePackItem: {
+    type: "object",
+    required: ["id", "pack_id", "asset_id", "role", "position"],
+    properties: {
+      id: { type: "string" },
+      pack_id: { type: "string" },
+      asset_id: { type: "string" },
+      role: {
+        type: "string",
+        enum: [
+          "subject",
+          "character",
+          "item",
+          "outfit",
+          "location",
+          "style",
+          "reference",
+          "motion",
+          "video",
+          "audio",
+        ],
+        description: "Canonical role tag (stored lowercase)",
+      },
+      alias: {
+        type: ["string", "null"],
+        description: "Optional human-facing tag, unique per pack case-insensitively",
+      },
+      position: { type: "integer", description: "1-based order within the pack" },
+    },
+  },
+  ReferencePackItemDetail: {
+    allOf: [
+      { $ref: "#/components/schemas/ReferencePackItem" },
+      {
+        type: "object",
+        required: ["asset"],
+        properties: {
+          asset: {
+            type: "object",
+            required: ["id", "unique_slug", "display_name", "asset_type", "status"],
+            properties: {
+              id: { type: "string" },
+              unique_slug: { type: "string" },
+              display_name: { type: "string" },
+              asset_type: { type: "string" },
+              status: {
+                type: "string",
+                description: "Asset status — 'deleted' members are reported as broken at expansion",
+              },
+              active_version_id: { type: ["string", "null"] },
+              version_number: { type: ["integer", "null"] },
+            },
+          },
+        },
+      },
+    ],
+  },
+  ReferencePack: {
+    type: "object",
+    required: ["id", "unique_slug", "display_name", "created_at", "updated_at"],
+    properties: {
+      id: { type: "string" },
+      project_id: {
+        type: ["string", "null"],
+        description: "null = global pack (readable by anyone; creator/admin mutate)",
+      },
+      unique_slug: { type: "string" },
+      display_name: { type: "string" },
+      description: { type: ["string", "null"] },
+      created_by_user_id: { type: ["integer", "null"] },
+      created_at: isoDate,
+      updated_at: isoDate,
+    },
+  },
+  ReferencePackDetail: {
+    allOf: [
+      { $ref: "#/components/schemas/ReferencePack" },
+      {
+        type: "object",
+        required: ["items"],
+        properties: {
+          items: {
+            type: "array",
+            items: { $ref: "#/components/schemas/ReferencePackItemDetail" },
+            description: "The pack's items in position order, each with asset identity",
+          },
+        },
+      },
+    ],
+  },
+  ReferencePackCreateRequest: {
+    type: "object",
+    required: ["unique_slug", "display_name"],
+    properties: {
+      unique_slug: {
+        type: "string",
+        description: "Globally unique across packs; same rules as asset slugs",
+      },
+      display_name: { type: "string" },
+      description: { type: ["string", "null"] },
+      project_id: {
+        type: ["string", "null"],
+        description: "Omit or null for a global pack; a project id requires write on it",
+      },
+    },
+  },
+  ReferencePackUpdateRequest: {
+    type: "object",
+    properties: {
+      display_name: { type: "string" },
+      description: { type: ["string", "null"] },
+    },
+    description: "All fields optional; the slug is immutable.",
+  },
+  ReferencePackItemCreateRequest: {
+    type: "object",
+    required: ["asset_id", "role"],
+    properties: {
+      asset_id: { type: "string", description: "Must be an asset the caller can read" },
+      role: {
+        type: "string",
+        enum: [
+          "subject",
+          "character",
+          "item",
+          "outfit",
+          "location",
+          "style",
+          "reference",
+          "motion",
+          "video",
+          "audio",
+        ],
+        description: "Case-insensitive; stored canonical lowercase",
+      },
+      alias: {
+        type: "string",
+        description: "Optional; unique per pack case-insensitively (409 on clash)",
+      },
+    },
+  },
+  ReferencePackItemUpdateRequest: {
+    type: "object",
+    required: ["position"],
+    properties: {
+      position: {
+        type: "integer",
+        description: "New 1-based position; the item at the target position swaps back",
+      },
+    },
+  },
 };
 
 /** Tag descriptions shown in Swagger UI's tag list. */
@@ -3300,6 +3545,7 @@ export const TAG_DESCRIPTIONS: Record<string, string> = {
   scripts: "Movie scripts: versioned Fountain-lite screenplays (edit + generation history)",
   prompts: "Versioned prompts per creative scope",
   references: "@reference parsing, audit and repair",
+  reference_packs: "Reference packs: named, role-tagged asset sets reusable across generations",
   timelines: "Timelines, tracks, items, markers, snapshots, scoring",
   diagnostics: "Hardware, storage, logs, backups, diagnostics",
   llm: "LLM assistant: endpoint settings, chat, creative assist, Model Copilot",

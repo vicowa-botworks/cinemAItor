@@ -3,6 +3,7 @@ import { badRequest, notFound } from "../errors.ts";
 import { getProjectAccessible } from "./projects.ts";
 import { getLatestPromptVersionFor, savePromptVersion } from "./prompt_versions.ts";
 import { listReferencesForSource } from "./references.ts";
+import { parsePackIds, validatePackAttachments } from "./reference_packs.ts";
 
 export const STORYBOARD_STATUSES = ["draft", "in_review", "approved", "archived"] as const;
 export type StoryboardStatus = (typeof STORYBOARD_STATUSES)[number];
@@ -32,6 +33,7 @@ export interface StoryboardPanel {
   shot_number: string | null;
   description: string | null;
   prompt_version_id: string | null;
+  reference_pack_ids: string[];
   duration: number | null;
   camera_settings: Record<string, unknown> | null;
   mood: string | null;
@@ -90,6 +92,7 @@ export function rowToPanel(row: Record<string, unknown>): StoryboardPanel {
     shot_number: asStr(row.shot_number),
     description: asStr(row.description),
     prompt_version_id: asStr(row.prompt_version_id),
+    reference_pack_ids: parsePackIds(row.reference_pack_ids_json),
     duration: asNum(row.duration),
     camera_settings: row.camera_settings_json === null
       ? null
@@ -267,6 +270,7 @@ export interface PanelInput {
   shot_number?: string;
   description?: string;
   prompt?: string;
+  reference_pack_ids?: string[];
   duration?: number;
   camera_settings?: Record<string, unknown>;
   mood?: string;
@@ -302,6 +306,10 @@ export async function createPanel(
     throw badRequest(`status must be one of: ${PANEL_STATUSES.join(", ")}`);
   }
 
+  const referencePackIds = input.reference_pack_ids !== undefined
+    ? validatePackAttachments(userId, input.reference_pack_ids)
+    : [];
+
   const db = getDb();
   const clash = db.prepare(
     "SELECT id FROM storyboard_panels WHERE storyboard_id = ? AND panel_order = ?",
@@ -315,11 +323,12 @@ export async function createPanel(
   (db.prepare(
     `INSERT INTO storyboard_panels (
       id, storyboard_id, panel_order, shot_number, description,
-      prompt_version_id, duration, camera_settings_json, mood, lighting,
-      time_of_day, dialogue, voiceover, music_cue, sfx, transition, notes,
-      status, preview_asset_version_id, generated_clip_asset_version_id,
-      linked_scene_id, linked_shot_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL,
+      prompt_version_id, reference_pack_ids_json, duration, camera_settings_json,
+      mood, lighting, time_of_day, dialogue, voiceover, music_cue, sfx,
+      transition, notes, status, preview_asset_version_id,
+      generated_clip_asset_version_id, linked_scene_id, linked_shot_id,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL,
       NULL, NULL, NULL, ?, ?)`,
   ).run as (...params: unknown[]) => unknown)(
     id,
@@ -327,6 +336,7 @@ export async function createPanel(
     input.panel_order,
     input.shot_number ?? null,
     input.description ?? null,
+    JSON.stringify(referencePackIds),
     input.duration ?? null,
     input.camera_settings ? JSON.stringify(input.camera_settings) : null,
     input.mood ?? null,
@@ -428,6 +438,9 @@ export async function updatePanel(
   const fields: Record<string, unknown> = {
     shot_number: patch.shot_number !== undefined ? patch.shot_number : panel.shot_number,
     description: patch.description !== undefined ? patch.description : panel.description,
+    reference_pack_ids_json: patch.reference_pack_ids !== undefined
+      ? JSON.stringify(validatePackAttachments(userId, patch.reference_pack_ids))
+      : JSON.stringify(panel.reference_pack_ids),
     duration: patch.duration !== undefined ? patch.duration : panel.duration,
     camera_settings_json: JSON.stringify(
       patch.camera_settings !== undefined ? patch.camera_settings : panel.camera_settings,

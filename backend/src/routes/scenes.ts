@@ -23,6 +23,7 @@ import { getProjectAccessible } from "@cinemaItor/db/projects.ts";
 import { getLatestPromptVersionFor } from "@cinemaItor/db/prompt_versions.ts";
 import { listPanels, listStoryboards } from "@cinemaItor/db/storyboards.ts";
 import { batchGenerateScene, generateScene } from "@cinemaItor/services/creative_generation.ts";
+import { parseReferenceInputs } from "@cinemaItor/services/asset_generation.ts";
 import { analyzeContinuity, type ContinuityInput } from "@cinemaItor/services/continuity.ts";
 import { badRequest, notFound, unauthorized } from "@cinemaItor/errors.ts";
 import type { OperationMeta } from "@cinemaItor/openapi/types.ts";
@@ -136,6 +137,18 @@ function optionalJsonObject(
   return value as Record<string, unknown>;
 }
 
+function optionalStringArray(
+  body: Record<string, unknown>,
+  key: string,
+): string[] | undefined {
+  const value = body[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+    throw badRequest(`${key} must be an array of strings`);
+  }
+  return value as string[];
+}
+
 function sceneWithPrompt(userId: number, sceneId: string) {
   const scene = getScene(sceneId, userId);
   if (!scene) throw notFound("Scene not found");
@@ -167,6 +180,7 @@ export const sceneRouter = new Router()
       storyboard_id: optionalString(body, "storyboard_id"),
       description: optionalString(body, "description"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       status: optionalString(body, "status"),
       target_duration: optionalNumber(body, "target_duration"),
       aspect_ratio_override: optionalString(body, "aspect_ratio_override"),
@@ -219,6 +233,7 @@ export const sceneRouter = new Router()
       name: optionalString(body, "name"),
       description: optionalString(body, "description"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       status: optionalString(body, "status"),
       target_duration: optionalNumber(body, "target_duration"),
       aspect_ratio_override: optionalString(body, "aspect_ratio_override"),
@@ -250,6 +265,7 @@ export const sceneRouter = new Router()
       shot_order: optionalInt(body, "shot_order") ?? 0,
       name: optionalString(body, "name"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       duration: optionalNumber(body, "duration"),
       camera_settings: optionalJsonObject(body, "camera_settings"),
       status: optionalString(body, "status"),
@@ -265,6 +281,7 @@ export const sceneRouter = new Router()
     const shot = await updateShot(userId, idParam(ctx, "shotId"), {
       name: optionalString(body, "name"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       duration: optionalNumber(body, "duration"),
       camera_settings: optionalJsonObject(body, "camera_settings"),
       status: optionalString(body, "status"),
@@ -288,6 +305,9 @@ export const sceneRouter = new Router()
       seed: optionalString(body, "seed"),
       device: body.device,
       settings: optionalJsonObject(body, "settings"),
+      references: parseReferenceInputs(body.references),
+      pack_id: optionalString(body, "pack_id"),
+      quality_profile: body.quality_profile,
     });
     ctx.response.status = 202;
     ctx.response.body = result;
@@ -300,6 +320,9 @@ export const sceneRouter = new Router()
       seed: optionalString(body, "seed"),
       device: body.device,
       settings: optionalJsonObject(body, "settings"),
+      references: parseReferenceInputs(body.references),
+      pack_id: optionalString(body, "pack_id"),
+      quality_profile: body.quality_profile,
     });
     ctx.response.status = 202;
     ctx.response.body = result;
@@ -521,6 +544,22 @@ export const openApiOps: Record<string, OperationMeta> = {
           seed: { type: "string" },
           device: deviceProperty(),
           settings: { type: "object", additionalProperties: true },
+          references: {
+            type: "array",
+            description: "Body-level reference assets, after the scene prompt's @references. " +
+              "No count cap (D-0008 decision 5).",
+            items: ref("AssetReference"),
+          },
+          pack_id: {
+            type: "string",
+            description: "Ad-hoc reference pack expanded into the job inputs after the " +
+              "explicit references (D-0011). The scene's own attached packs always apply.",
+          },
+          quality_profile: {
+            type: "string",
+            enum: ["draft", "production"],
+            description: "Quality profile override (docs/generation_profiles.md)",
+          },
         },
       },
     },
@@ -542,6 +581,22 @@ export const openApiOps: Record<string, OperationMeta> = {
           seed: { type: "string" },
           device: deviceProperty(),
           settings: { type: "object", additionalProperties: true },
+          references: {
+            type: "array",
+            description: "Body-level reference assets for every shot job, after each shot's " +
+              "(or the scene's) prompt @references. No count cap (D-0008 decision 5).",
+            items: ref("AssetReference"),
+          },
+          pack_id: {
+            type: "string",
+            description: "Ad-hoc reference pack expanded into every shot job (D-0011). Each " +
+              "shot's (or the scene's) own attached packs always apply.",
+          },
+          quality_profile: {
+            type: "string",
+            enum: ["draft", "production"],
+            description: "Quality profile override (docs/generation_profiles.md)",
+          },
         },
       },
     },

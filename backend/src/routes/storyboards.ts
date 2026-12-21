@@ -16,6 +16,7 @@ import {
   updateStoryboard,
 } from "@cinemaItor/db/storyboards.ts";
 import { generatePanelPreview } from "@cinemaItor/services/creative_generation.ts";
+import { parseReferenceInputs } from "@cinemaItor/services/asset_generation.ts";
 import { badRequest, notFound, unauthorized } from "@cinemaItor/errors.ts";
 import type { OperationMeta } from "@cinemaItor/openapi/types.ts";
 import { deviceProperty, errorResponses, ref } from "@cinemaItor/openapi/types.ts";
@@ -79,6 +80,18 @@ function optionalJsonObject(
     throw badRequest(`${key} must be a JSON object`);
   }
   return value as Record<string, unknown>;
+}
+
+function optionalStringArray(
+  body: Record<string, unknown>,
+  key: string,
+): string[] | undefined {
+  const value = body[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+    throw badRequest(`${key} must be an array of strings`);
+  }
+  return value as string[];
 }
 
 function panelWithPrompt(userId: number, panelId: string) {
@@ -152,6 +165,7 @@ export const storyboardRouter = new Router()
       shot_number: optionalString(body, "shot_number"),
       description: optionalString(body, "description"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       duration: optionalNumber(body, "duration"),
       camera_settings: optionalJsonObject(body, "camera_settings"),
       mood: optionalString(body, "mood"),
@@ -176,6 +190,7 @@ export const storyboardRouter = new Router()
       shot_number: optionalString(body, "shot_number"),
       description: optionalString(body, "description"),
       prompt: optionalString(body, "prompt"),
+      reference_pack_ids: optionalStringArray(body, "reference_pack_ids"),
       duration: optionalNumber(body, "duration"),
       camera_settings: optionalJsonObject(body, "camera_settings"),
       mood: optionalString(body, "mood"),
@@ -216,6 +231,9 @@ export const storyboardRouter = new Router()
         seed: optionalString(body, "seed"),
         device: body.device,
         settings: optionalJsonObject(body, "settings"),
+        references: parseReferenceInputs(body.references),
+        pack_id: optionalString(body, "pack_id"),
+        quality_profile: body.quality_profile,
       });
       ctx.response.status = 202;
       ctx.response.body = result;
@@ -369,6 +387,22 @@ export const openApiOps: Record<string, OperationMeta> = {
           seed: { type: "string" },
           device: deviceProperty(),
           settings: { type: "object", additionalProperties: true },
+          references: {
+            type: "array",
+            description: "Body-level reference assets, after the panel prompt's @references. " +
+              "No count cap (D-0008 decision 5).",
+            items: ref("AssetReference"),
+          },
+          pack_id: {
+            type: "string",
+            description: "Ad-hoc reference pack expanded into the job inputs after the " +
+              "explicit references (D-0011). The panel's own attached packs always apply.",
+          },
+          quality_profile: {
+            type: "string",
+            enum: ["draft", "production"],
+            description: "Quality profile override (docs/generation_profiles.md)",
+          },
         },
       },
     },

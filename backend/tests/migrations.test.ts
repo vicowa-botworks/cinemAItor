@@ -59,6 +59,8 @@ describe("migrations", () => {
         "movie_scripts",
         "mcp_servers",
         "smoke_test_runs",
+        "reference_packs",
+        "reference_pack_items",
       ]
     ) {
       assert(tables.includes(expected), `expected table ${expected} to exist`);
@@ -103,6 +105,7 @@ describe("migrations", () => {
         "0031_asset_slug_partial_unique.sql",
         "0032_task_type_defaults.sql",
         "0033_smoke_test_runs.sql",
+        "0034_reference_packs.sql",
       ]);
       assertEquals(first.skipped, []);
       const second = runMigrations(db);
@@ -141,12 +144,13 @@ describe("migrations", () => {
         "0031_asset_slug_partial_unique.sql",
         "0032_task_type_defaults.sql",
         "0033_smoke_test_runs.sql",
+        "0034_reference_packs.sql",
       ]);
       assertEquals(
         (db.prepare("SELECT COUNT(*) AS n FROM schema_migrations").get() as {
           n: number;
         }).n,
-        33,
+        34,
       );
     } finally {
       db.close();
@@ -191,6 +195,7 @@ describe("migrations", () => {
       "0031_asset_slug_partial_unique.sql",
       "0032_task_type_defaults.sql",
       "0033_smoke_test_runs.sql",
+      "0034_reference_packs.sql",
     ]);
   });
 

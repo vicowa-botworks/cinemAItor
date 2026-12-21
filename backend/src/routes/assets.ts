@@ -32,9 +32,9 @@ import { loadConfig } from "@cinemaItor/config.ts";
 import { readRawUpload } from "@cinemaItor/routes/upload.ts";
 import { queueProxyGeneration } from "@cinemaItor/services/job_runner.ts";
 import {
-  type AssetReferenceInput,
   generateIntoAsset,
   generateNewAsset,
+  parseReferenceInputs,
 } from "@cinemaItor/services/asset_generation.ts";
 import {
   clampThumbnailWidth,
@@ -173,31 +173,6 @@ function validateAssetUpdates(
   return updates;
 }
 
-function parseReferences(value: unknown): AssetReferenceInput[] | undefined {
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value)) throw badRequest("references must be an array");
-  if (value.length > 15) throw badRequest("At most 15 references");
-  return value.map((entry, index) => {
-    if (typeof entry !== "object" || entry === null) {
-      throw badRequest(`references[${index}] must be an object`);
-    }
-    const ref = entry as Record<string, unknown>;
-    const assetId = typeof ref.asset_id === "string" ? ref.asset_id.trim() : "";
-    if (!assetId) throw badRequest(`references[${index}].asset_id is required`);
-    let versionNumber: number | undefined;
-    if (ref.version_number !== undefined) {
-      if (
-        typeof ref.version_number !== "number" ||
-        !Number.isInteger(ref.version_number) || ref.version_number < 1
-      ) {
-        throw badRequest(`references[${index}].version_number must be a positive integer`);
-      }
-      versionNumber = ref.version_number;
-    }
-    return { asset_id: assetId, version_number: versionNumber };
-  });
-}
-
 interface ParamContext extends AuthedContext {
   params: Record<string, string | undefined>;
 }
@@ -270,7 +245,8 @@ export const assetRouter = new Router()
       model_id: optionalString(body, "model_id"),
       seed: optionalString(body, "seed"),
       candidates: body.candidates,
-      references: parseReferences(body.references),
+      references: parseReferenceInputs(body.references),
+      pack_id: optionalString(body, "pack_id"),
       device: body.device,
       profile: body.profile,
       aspect_ratio: body.aspect_ratio,
@@ -290,7 +266,8 @@ export const assetRouter = new Router()
       seed: optionalString(body, "seed"),
       candidates: body.candidates,
       include_current: body.include_current === true,
-      references: parseReferences(body.references),
+      references: parseReferenceInputs(body.references),
+      pack_id: optionalString(body, "pack_id"),
       device: body.device,
       profile: body.profile,
       aspect_ratio: body.aspect_ratio,

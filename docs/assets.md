@@ -155,9 +155,16 @@ itself is created synchronously in the new-asset case, with no versions yet):
 
 - `kind`: `image` or `video`. The task type is derived from the inputs: no references →
   `text_to_image` / `text_to_video`; with references → `image_to_image` / `image_to_video`.
-- `references` (optional, max 15): `{ asset_id, version_number? }` — existing image/video/audio
-  assets (the active version by default) attached as job inputs. Each reference requires read
-  permission; the target asset requires write permission.
+- `references` (optional): `{ asset_id, version_number?, role? }` — existing image/video/audio
+  assets (the active version by default) attached as job inputs, in the given order. `role` is the
+  canonical reference-role vocabulary (subject/character/item/outfit/location/style/reference/
+  motion/video/audio) and lands in the job's `reference_roles_json` keyed by the asset's alias (slug
+  fallback). No count cap (D-0008 decision 5: warn-and-allow — the cap was a UI nicety). Each
+  reference requires read permission; the target asset requires write permission.
+- `pack_id` (optional): an ad-hoc reference pack — its items expand into the job inputs after the
+  explicit references, each resolved through its current active version (D-0011); items whose asset
+  is deleted or unreadable are skipped with a warning (an unreadable asset a user cannot see at all
+  is a 404, matching explicit references).
 - `include_current` (edit endpoint only): attach the asset's active version as a reference.
 - `prompt` (required), `model_id` (optional — first enabled model for the task otherwise), `seed`
   (optional integer string), `candidates` (1–8, default 2).
@@ -194,6 +201,9 @@ versions), read-permission gated:
 - `shots`: shot generated-clip pointers (`scene_name`, `shot_order`, `version_id`)
 - `prompt_references`: `asset_references` rows for the asset (incl. a `broken` flag), sourced from
   prompt versions (prompt / scene / shot / panel)
+- `reference_packs`: `reference_pack_items` rows whose `asset_id` is the asset (`pack_name`,
+  `pack_slug`, `role`, `alias`, `position`) — pack membership points at the asset itself, since
+  packs resolve the current active version at generation time
 
 Plus per-kind and total counts. Jobs/renders/review rows are operational provenance and
 intentionally excluded. The asset-detail UI renders the result as the "Used in" section and feeds

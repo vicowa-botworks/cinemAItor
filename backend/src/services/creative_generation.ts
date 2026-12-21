@@ -11,17 +11,32 @@ import {
 } from "../db/assets.ts";
 import { isAudioAssetType } from "../db/audio.ts";
 import { type CreativePrompt, creativePrompt, getPanel, getStoryboard } from "../db/storyboards.ts";
-import { creativePromptFor, getScene } from "../db/scenes.ts";
+import { creativePromptFor, getScene, rowToShot } from "../db/scenes.ts";
 import { getProjectAccessible, getProjectById } from "../db/projects.ts";
 import { listReferencesForSource, type ReferenceRow } from "../db/references.ts";
+import { normalizeReferenceRole } from "../db/reference_packs.ts";
 import { getDb } from "../db/database.ts";
-import { type GenerationDevice, resolveDevice } from "./asset_generation.ts";
+import {
+  type AssetReferenceInput,
+  buildReferenceRoles,
+  composeGenerationReferences,
+  type GenerationDevice,
+  resolveDevice,
+  type ResolvedReference,
+  resolveProfile,
+} from "./asset_generation.ts";
 
 export interface GenerateOptions {
   model_id?: string;
   seed?: string;
   device?: unknown;
   settings?: Record<string, unknown>;
+  /** Body-level explicit references (D-0011), validated + role-tagged here. */
+  references?: AssetReferenceInput[];
+  /** Reference pack attached to the object; expanded into the job inputs. */
+  pack_id?: string;
+  /** Quality profile override (draft/production), docs/generation_profiles.md. */
+  quality_profile?: unknown;
 }
 
 /**
@@ -94,10 +109,27 @@ export function pickModel(
   return candidates[0];
 }
 
-function referenceInputs(
-  rows: ReferenceRow[],
-): { asset_id: string; version_number: number }[] {
-  const inputs: { asset_id: string; version_number: number }[] = [];
+/**
+ * A stored role value, normalized leniently: reference rows written before
+ * the role vocabulary existed (or through the unvalidated /references/parse
+ * roles map) may carry anything — an unknown role is dropped, never fatal.
+ */
+function safeRole(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    return normalizeReferenceRole(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prompt-derived @references as job inputs (D-0011): resolved rows only,
+ * each with its stored role. Dangling rows are skipped — the prompt's
+ * warnings already surface broken references.
+ */
+function promptReferenceInputs(rows: ReferenceRow[]): ResolvedReference[] {
+  const inputs: ResolvedReference[] = [];
   for (const row of rows) {
     if (row.status !== "resolved" || !row.asset_id || !row.asset_version_id) {
       continue;
@@ -107,27 +139,18 @@ function referenceInputs(
     inputs.push({
       asset_id: row.asset_id,
       version_number: version.version_number,
+      role: safeRole(row.role),
     });
   }
   return inputs;
 }
 
-/**
- * Append a prompt's resolved @references after the existing inputs (the panel
- * preview keeps index 0 when present), deduped by asset id.
- */
-function appendReferenceInputs(
-  base: { asset_id: string; version_number: number }[],
-  refs: ReferenceRow[],
-): { asset_id: string; version_number: number }[] {
-  const inputs = [...base];
-  const seen = new Set(inputs.map((input) => input.asset_id));
-  for (const input of referenceInputs(refs)) {
-    if (seen.has(input.asset_id)) continue;
-    seen.add(input.asset_id);
-    inputs.push(input);
-  }
-  return inputs;
+/** The job's reference_roles setting (empty maps are not stored). */
+function rolesSetting(
+  inputs: { alias: string; role: string | null }[],
+): Record<string, string> | undefined {
+  const roles = buildReferenceRoles(inputs);
+  return Object.keys(roles).length > 0 ? roles : undefined;
 }
 
 export interface PanelGenerateResult {
@@ -173,7 +196,18 @@ export function generatePanelPreview(
     );
   }
 
-  const inputs = referenceInputs(listReferencesForSource("storyboard_panel", prompt.version_id));
+  // D-0011: prompt @references + body references + the panel's attached
+  // packs compose the job inputs in that order; the panel preview has no
+  // head input to protect.
+  const composition = composeGenerationReferences(userId, {
+    promptReferences: promptReferenceInputs(
+      listReferencesForSource("storyboard_panel", prompt.version_id),
+    ),
+    references: options.references,
+    packIds: [...panel.reference_pack_ids, options.pack_id],
+  });
+  const profile = resolveProfile(options.quality_profile);
+  const referenceRoles = rolesSetting(composition.inputs);
 
   const job = createJob(userId, {
     job_type: "text_to_image",
@@ -183,9 +217,14 @@ export function generatePanelPreview(
     seed: options.seed,
     settings: {
       ...deviceJobSettings(model, resolveDevice(options.device)),
+      ...(profile ? { profile } : {}),
       ...(options.settings ?? {}),
     },
-    input_asset_versions: inputs,
+    input_asset_versions: composition.inputs.map(({ asset_id, version_number }) => ({
+      asset_id,
+      version_number,
+    })),
+    ...(referenceRoles ? { reference_roles: referenceRoles } : {}),
     storyboard_panel_id: panelId,
   });
 
@@ -201,7 +240,7 @@ export function generatePanelPreview(
     job_id: job.id,
     asset_id: asset.id,
     model_id: model.id,
-    warnings: prompt.warnings,
+    warnings: [...prompt.warnings, ...composition.warnings],
   };
 }
 
@@ -215,8 +254,9 @@ export interface SceneGenerateResult {
 
 /**
  * Generate a scene: image-to-video when a linked panel already has a preview
- * image, text-to-video otherwise. The scene prompt's @references are appended
- * as job inputs (a panel preview, when present, stays at index 0 for the i2v
+ * image, text-to-video otherwise. The scene prompt's @references, body-level
+ * references, and the scene's attached reference packs compose the job
+ * inputs (a panel preview, when present, stays at index 0 for the i2v
  * first-frame input).
  */
 export function generateScene(
@@ -242,12 +282,10 @@ export function generateScene(
 
   let jobType: "image_to_video" | "text_to_video";
   let model: Model;
-  let inputs: { asset_id: string; version_number: number }[] = [];
   const preferences = projectModelPreferences(scene.project_id);
   if (inputRow) {
     model = pickModel("image_to_video", options.model_id, scene.project_id);
     jobType = "image_to_video";
-    inputs.push(inputRow);
   } else if (options.model_id) {
     model = pickModel("text_to_video", options.model_id, scene.project_id);
     jobType = "text_to_video";
@@ -268,12 +306,24 @@ export function generateScene(
     jobType = "text_to_video";
   }
 
-  // The scene prompt's @references become job inputs too (a panel preview,
-  // when present, stays at index 0 for the i2v first-frame input).
-  inputs = appendReferenceInputs(
-    inputs,
-    listReferencesForSource("scene", prompt.version_id),
-  );
+  // D-0011: the scene prompt's @references, body-level references, and the
+  // scene's attached packs compose the job inputs. A panel preview, when
+  // present, stays at index 0 for the i2v first-frame input and is skipped
+  // as a duplicate reference.
+  const composition = composeGenerationReferences(userId, {
+    promptReferences: promptReferenceInputs(
+      listReferencesForSource("scene", prompt.version_id),
+    ),
+    references: options.references,
+    packIds: [...scene.reference_pack_ids, options.pack_id],
+    skip: inputRow,
+  });
+  const profile = resolveProfile(options.quality_profile);
+  const referenceRoles = rolesSetting(composition.inputs);
+  const inputs: { asset_id: string; version_number: number }[] = [
+    ...(inputRow ? [inputRow] : []),
+    ...composition.inputs.map(({ asset_id, version_number }) => ({ asset_id, version_number })),
+  ];
 
   const slug = `scene_${sceneId.slice(0, 8)}`;
   let asset = getAssetBySlug(slug);
@@ -299,9 +349,11 @@ export function generateScene(
     seed: options.seed,
     settings: {
       ...deviceJobSettings(model, resolveDevice(options.device)),
+      ...(profile ? { profile } : {}),
       ...(options.settings ?? {}),
     },
     input_asset_versions: inputs,
+    ...(referenceRoles ? { reference_roles: referenceRoles } : {}),
   });
 
   return {
@@ -309,7 +361,7 @@ export function generateScene(
     job_type: jobType,
     asset_id: asset.id,
     model_id: model.id,
-    warnings: prompt.warnings,
+    warnings: [...prompt.warnings, ...composition.warnings],
   };
 }
 
@@ -329,8 +381,9 @@ export interface BatchGenerateResult {
 /**
  * Create one generation job per shot of a scene (Milestone 7: "batch generate
  * multiple shots"). Each shot uses its own prompt when present, falling back
- * to the scene prompt; the shot's @references (or the scene prompt's, when
- * inherited) are appended after the shared panel-preview input. Shots without
+ * to the scene prompt; the shot's @references and attached packs (or the
+ * scene prompt's references and the scene's packs, when inherited) compose
+ * the job inputs after the shared panel-preview input. Shots without
  * any prompt are skipped with a reason.
  */
 export function batchGenerateScene(
@@ -360,11 +413,11 @@ export function batchGenerateScene(
 
   const jobType: "image_to_video" | "text_to_video" = inputRow ? "image_to_video" : "text_to_video";
   const model = pickModel(jobType, options.model_id, scene.project_id);
-  const baseInputs = inputRow ? [inputRow] : [];
   const scenePrompt = creativePromptFor("scene", sceneId, userId);
   // Shared fallback references: shots without their own prompt inherit the
-  // scene prompt (and its @references).
+  // scene prompt (and its @references and attached packs).
   const sceneRefRows = scenePrompt ? listReferencesForSource("scene", scenePrompt.version_id) : [];
+  const profile = resolveProfile(options.quality_profile);
 
   const now = new Date().toISOString();
   const jobs: { shot_id: string; job_id: string; asset_id: string }[] = [];
@@ -380,10 +433,29 @@ export function batchGenerateScene(
       continue;
     }
     warnings.push(...prompt.warnings);
-    const inputs = appendReferenceInputs(
-      baseInputs,
-      shotPrompt ? listReferencesForSource("shot", shotPrompt.version_id) : sceneRefRows,
-    );
+    // D-0011: the shot's own prompt + references + attached packs when it has
+    // one; otherwise the scene prompt's references and the scene's packs.
+    const shot = rowToShot(row);
+    const composition = composeGenerationReferences(userId, {
+      promptReferences: promptReferenceInputs(
+        shotPrompt ? listReferencesForSource("shot", shotPrompt.version_id) : sceneRefRows,
+      ),
+      references: options.references,
+      packIds: [
+        // A shot without its own packs inherits its scene's (the plan's
+        // inheritance rule — keyed on the shot's packs, not its prompt).
+        ...(shot.reference_pack_ids.length > 0
+          ? shot.reference_pack_ids
+          : scene.reference_pack_ids),
+        options.pack_id,
+      ],
+      skip: inputRow,
+    });
+    const referenceRoles = rolesSetting(composition.inputs);
+    const inputs: { asset_id: string; version_number: number }[] = [
+      ...(inputRow ? [inputRow] : []),
+      ...composition.inputs.map(({ asset_id, version_number }) => ({ asset_id, version_number })),
+    ];
 
     const slug = `shot_${shotId.slice(0, 8)}`;
     let asset = getAssetBySlug(slug);
@@ -411,9 +483,11 @@ export function batchGenerateScene(
       seed: options.seed,
       settings: {
         ...deviceJobSettings(model, resolveDevice(options.device)),
+        ...(profile ? { profile } : {}),
         ...(options.settings ?? {}),
       },
       input_asset_versions: inputs,
+      ...(referenceRoles ? { reference_roles: referenceRoles } : {}),
     });
 
     (db.prepare(
@@ -459,6 +533,12 @@ export interface AudioGenerateOptions {
   seed?: string;
   device?: unknown;
   settings?: Record<string, unknown>;
+  /** Body-level explicit references (D-0011), validated + role-tagged here. */
+  references?: AssetReferenceInput[];
+  /** Reference pack expanded into the job inputs (D-0011). */
+  pack_id?: string;
+  /** Quality profile override (draft/production), docs/generation_profiles.md. */
+  quality_profile?: unknown;
 }
 
 export interface AudioGenerateResult {
@@ -466,6 +546,8 @@ export interface AudioGenerateResult {
   job_type: string;
   asset_id: string;
   model_id: string;
+  /** Reference-pack expansion warnings (skipped dangling items, D-0011). */
+  warnings: string[];
 }
 
 /**
@@ -516,6 +598,14 @@ export function generateAudio(
     userId,
   );
 
+  // D-0011: body-level references + an ad-hoc pack compose the job inputs.
+  const composition = composeGenerationReferences(userId, {
+    references: options.references,
+    packIds: [options.pack_id],
+  });
+  const profile = resolveProfile(options.quality_profile);
+  const referenceRoles = rolesSetting(composition.inputs);
+
   const job = createJob(userId, {
     job_type: taskType,
     model_id: model.id,
@@ -526,8 +616,14 @@ export function generateAudio(
     seed: options.seed,
     settings: {
       ...deviceJobSettings(model, resolveDevice(options.device)),
+      ...(profile ? { profile } : {}),
       ...(options.settings ?? {}),
     },
+    input_asset_versions: composition.inputs.map(({ asset_id, version_number }) => ({
+      asset_id,
+      version_number,
+    })),
+    ...(referenceRoles ? { reference_roles: referenceRoles } : {}),
   });
 
   return {
@@ -535,6 +631,7 @@ export function generateAudio(
     job_type: taskType,
     asset_id: asset.id,
     model_id: model.id,
+    warnings: composition.warnings,
   };
 }
 

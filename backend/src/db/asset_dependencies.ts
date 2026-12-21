@@ -12,6 +12,9 @@ import { auditReferences, type ReferenceAuditEntry } from "./references.ts";
  * - timeline_items: placed asset versions on timeline tracks
  * - panels: storyboard panel preview / generated-clip pointers
  * - shots: shot generated-clip pointers
+ * - reference_packs: reference_pack_items rows (pack membership; packs
+ *   resolve the asset's current active version at generation time, so the
+ *   pointer is the asset, not a version)
  *
  * Jobs/renders/review rows are operational provenance and are intentionally
  * excluded from this view.
@@ -54,17 +57,29 @@ export interface DependencyShotClip {
   version_id: string;
 }
 
+export interface DependencyPackItem {
+  pack_id: string;
+  pack_name: string;
+  pack_slug: string;
+  item_id: string;
+  role: string;
+  alias: string | null;
+  position: number;
+}
+
 export interface AssetDependencies {
   asset_id: string;
   prompt_references: DependencyPromptReference[];
   timeline_items: DependencyTimelineItem[];
   panels: DependencyPanelPointer[];
   shots: DependencyShotClip[];
+  reference_packs: DependencyPackItem[];
   totals: {
     prompt_references: number;
     timeline_items: number;
     panels: number;
     shots: number;
+    reference_packs: number;
     total: number;
   };
 }
@@ -176,11 +191,35 @@ export function getAssetDependencies(assetId: string): AssetDependencies {
 
   prompt_references = mapPromptReferences(auditReferences({ asset_id: assetId }));
 
+  // Pack membership points at the asset itself (packs resolve the current
+  // active version at generation time), so it needs no version ids.
+  const reference_packs = (
+    (db.prepare(
+      `SELECT i.id AS item_id, i.role, i.alias, i.position,
+              p.id AS pack_id, p.display_name AS pack_name, p.unique_slug AS pack_slug
+       FROM reference_pack_items i
+       JOIN reference_packs p ON p.id = i.pack_id
+       WHERE i.asset_id = ?
+       ORDER BY p.display_name, i.position`,
+    ).all as (...values: unknown[]) => unknown[])(
+      assetId,
+    ) as Record<string, unknown>[]
+  ).map((row) => ({
+    pack_id: row.pack_id as string,
+    pack_name: row.pack_name as string,
+    pack_slug: row.pack_slug as string,
+    item_id: row.item_id as string,
+    role: row.role as string,
+    alias: asNullableString(row.alias),
+    position: row.position as number,
+  }));
+
   const totals = {
     prompt_references: prompt_references.length,
     timeline_items: timeline_items.length,
     panels: panels.length,
     shots: shots.length,
+    reference_packs: reference_packs.length,
   };
 
   return {
@@ -189,12 +228,14 @@ export function getAssetDependencies(assetId: string): AssetDependencies {
     timeline_items,
     panels,
     shots,
+    reference_packs,
     totals: {
       ...totals,
       total: totals.prompt_references +
         totals.timeline_items +
         totals.panels +
-        totals.shots,
+        totals.shots +
+        totals.reference_packs,
     },
   };
 }

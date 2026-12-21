@@ -49,6 +49,8 @@ import { promptRouter } from "@cinemaItor/routes/prompts.ts";
 import { openApiOps as promptOps } from "@cinemaItor/routes/prompts.ts";
 import { referenceRouter } from "@cinemaItor/routes/references.ts";
 import { openApiOps as referenceOps } from "@cinemaItor/routes/references.ts";
+import { referencePackRouter } from "@cinemaItor/routes/reference-packs.ts";
+import { openApiOps as referencePackOps } from "@cinemaItor/routes/reference-packs.ts";
 import { timelineRouter } from "@cinemaItor/routes/timelines.ts";
 import { openApiOps as timelineOps } from "@cinemaItor/routes/timelines.ts";
 import { renderRouter } from "@cinemaItor/routes/renders.ts";
@@ -87,6 +89,7 @@ export function apiRouters(): ApiRouterRef[] {
     { tag: "scripts", router: scriptsRouter },
     { tag: "prompts", router: promptRouter },
     { tag: "references", router: referenceRouter },
+    { tag: "reference_packs", router: referencePackRouter },
     { tag: "timelines", router: timelineRouter },
     { tag: "diagnostics", router: diagnosticsRouter },
     { tag: "openapi", router: openApiRouter },
@@ -121,6 +124,7 @@ export function allOps(): Record<string, OperationMeta> {
     ["scripts", scriptOps],
     ["prompts", promptOps],
     ["references", referenceOps],
+    ["reference_packs", referencePackOps],
     ["timelines", timelineOps],
     ["diagnostics", diagnosticsOps],
     ["openapi", openApiOps],
