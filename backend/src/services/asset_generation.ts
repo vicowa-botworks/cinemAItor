@@ -544,7 +544,22 @@ export function composeGenerationReferences(
     seenAssets.add(item.asset_id);
     inputs.push({ ...item });
   }
+  // Deterministic role-group ordering (issue #218 work item 7, D-0011): job
+  // inputs are ordered image → video → audio before slot assignment (the H3
+  // presentation order), stable within a group — references keep their
+  // composed order (body references first, then pack items by position).
+  // Non-media references sort last. Callers that own a first-frame slot (the
+  // i2v contract, index 0) prepend it around this function's output, so the
+  // slot is never reordered.
+  inputs.sort((a, b) => roleGroupRank(a) - roleGroupRank(b));
   return { inputs, warnings: packs.warnings };
+}
+
+const ROLE_GROUP_RANK: Record<string, number> = { image: 0, video: 1, audio: 2 };
+
+function roleGroupRank(input: { media_kind: string | null }): number {
+  if (!input.media_kind) return 3;
+  return ROLE_GROUP_RANK[input.media_kind] ?? 3;
 }
 
 /**

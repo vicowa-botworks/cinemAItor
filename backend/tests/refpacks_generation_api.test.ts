@@ -270,6 +270,64 @@ describe("reference-pack generation wiring", () => {
     });
   });
 
+  it("orders job inputs images → videos → audio, stable within a group", async () => {
+    await withTestServer(async () => {
+      const img1 = await createMediaAsset(ownerToken, "image", "one.png", "ord_img1");
+      const aud = await createMediaAsset(ownerToken, "audio", "one.wav", "ord_aud");
+      const vid = await createMediaAsset(ownerToken, "video", "one.mp4", "ord_vid");
+      const img2 = await createMediaAsset(ownerToken, "image", "two.png", "ord_img2");
+
+      // Mixed-kind body references, composed in a non-sorted order.
+      const gen = await post(
+        "/api/v1/assets/generate",
+        {
+          kind: "image",
+          prompt: "mixed references",
+          unique_slug: uniqueSlug("scene"),
+          references: [
+            { asset_id: aud },
+            { asset_id: img1 },
+            { asset_id: vid },
+            { asset_id: img2 },
+          ],
+        },
+        ownerToken,
+      );
+      assertEquals(gen.status, 202);
+      const job = await waitForJob(ownerToken, (gen.json as { job_id: string }).job_id, [
+        "succeeded",
+      ]);
+      // Images first, then video, then audio; the two images keep their
+      // composed order within the group.
+      assertEquals(inputsOf(job).map((i) => i.asset_id), [img1, img2, vid, aud]);
+
+      // Pack items sort the same way, stable within a group by position.
+      const pack = makePack([
+        { asset_id: aud, role: "audio" },
+        { asset_id: img2, role: "subject" },
+        { asset_id: vid, role: "video" },
+        { asset_id: img1, role: "character" },
+      ]);
+      const gen2 = await post(
+        "/api/v1/assets/generate",
+        {
+          kind: "image",
+          prompt: "pack order",
+          unique_slug: uniqueSlug("scene2"),
+          pack_id: pack.id,
+        },
+        ownerToken,
+      );
+      assertEquals(gen2.status, 202);
+      const job2 = await waitForJob(ownerToken, (gen2.json as { job_id: string }).job_id, [
+        "succeeded",
+      ]);
+      // Composition order is aud, img2, vid, img1 (positions); after the
+      // stable image → video → audio partition: img2, img1, vid, aud.
+      assertEquals(inputsOf(job2).map((i) => i.asset_id), [img2, img1, vid, aud]);
+    });
+  });
+
   it("rejects an invalid reference role with 400", async () => {
     await withTestServer(async () => {
       const aId = await createMediaAsset(ownerToken, "image", "a.png", "ref_a");
