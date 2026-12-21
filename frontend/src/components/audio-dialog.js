@@ -2,6 +2,7 @@ import { css, html, LitElement, nothing } from "lit";
 import { api } from "../api.js";
 import "./ref-input.js";
 import "./ai-assist-dialog.js";
+import "./reference-pack-select.js";
 import { VramGuard } from "./vram-guard.js";
 import { autoModelFor, loadModelDefaults } from "../model-defaults.js";
 
@@ -131,6 +132,7 @@ export class AudioDialog extends VramGuard(LitElement) {
     error: { state: true },
     result: { state: true },
     assistOpen: { state: true },
+    runPackId: { state: true },
   };
 
   constructor() {
@@ -144,6 +146,7 @@ export class AudioDialog extends VramGuard(LitElement) {
     this.error = "";
     this.result = null;
     this.assistOpen = false;
+    this.runPackId = "";
     this._assistModelId = "";
   }
 
@@ -196,6 +199,13 @@ export class AudioDialog extends VramGuard(LitElement) {
               @input=${(e) => (this.prompt = e.target.value)}></ref-input>
           </div>
         </div>
+        <reference-pack-select
+          .projectId=${this.projectId}
+          .value=${this.runPackId}
+          .busy=${this.submitting}
+          @pack-select=${(e) => {
+            this.runPackId = e.detail?.packId ?? "";
+          }}></reference-pack-select>
         ${this.error ? html`<div class="error">${this.error}</div>` : nothing}
         ${this.result
           ? html`
@@ -285,6 +295,8 @@ export class AudioDialog extends VramGuard(LitElement) {
         kind: this.kind,
         prompt,
         ...(device ? { device } : {}),
+        // One-shot pack for this run only (D-0014); empty = today's payload.
+        ...(this.runPackId ? { pack_id: this.runPackId } : {}),
         ...(this.sceneId ? { scene_id: this.sceneId } : { project_id: this.projectId }),
       });
       this.result = result;
@@ -323,6 +335,7 @@ export class AudioDialog extends VramGuard(LitElement) {
     this.prompt = "";
     this.result = null;
     this.error = "";
+    this.runPackId = "";
   }
 }
 

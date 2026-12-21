@@ -2,6 +2,7 @@ import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
 import "./ref-input.js";
 import "./reference-pack-attach.js";
+import "./reference-pack-select.js";
 import { creativeAssetIds, forgetCreativeAssetIds } from "../creative-assets.js";
 import { VramGuard } from "./vram-guard.js";
 import { reconcilePreviews } from "./preview-reconcile.js";
@@ -399,6 +400,7 @@ export class StoryboardDetail extends MovieDemoHost(
     busyPanelId: { state: true },
     saving: { state: true },
     assistOpen: { state: true },
+    runPackByPanel: { state: true },
   };
 
   constructor() {
@@ -420,6 +422,7 @@ export class StoryboardDetail extends MovieDemoHost(
     this.assistOpen = false;
     this.assistContext = "";
     this.assistPanelId = null;
+    this.runPackByPanel = {};
     this._enhancePrefs = loadPrefs(window.localStorage, "panel");
     this._timer = null;
     this._boardId = null;
@@ -660,6 +663,16 @@ export class StoryboardDetail extends MovieDemoHost(
                     .busy=${this.saving || busy}
                     @packs-change=${(e) =>
                       this._onPanelPacksChange(panel, e)}></reference-pack-attach>
+                  <reference-pack-select
+                    .projectId=${this.board?.project_id ?? null}
+                    .value=${this.runPackByPanel[panel.id] ?? ""}
+                    .busy=${this.saving || busy}
+                    @pack-select=${(e) => {
+                      this.runPackByPanel = {
+                        ...this.runPackByPanel,
+                        [panel.id]: e.detail?.packId ?? "",
+                      };
+                    }}></reference-pack-select>
                 </div>
               </div>
 
@@ -1052,6 +1065,10 @@ export class StoryboardDetail extends MovieDemoHost(
       if (device) options.device = device;
       if (modelId) options.model_id = modelId;
       if (String(d.seed ?? "").trim()) options.seed = String(d.seed).trim();
+      // One-shot pack for this preview only (D-0014); the panel's attached
+      // packs compose server-side on every run.
+      const runPack = this.runPackByPanel[panel.id];
+      if (runPack) options.pack_id = runPack;
       const result = await api.generatePanelPreview(
         this._boardId,
         panel.id,

@@ -135,6 +135,7 @@ export class ReferencePackAttach extends LitElement {
     // after a save — or a revert after a failure — updates the chips).
     attached: {},
     busy: {},
+    label: {},
     packs: { state: true },
     loading: { state: true },
     error: { state: true },
@@ -145,6 +146,7 @@ export class ReferencePackAttach extends LitElement {
     this.projectId = null;
     this.attached = [];
     this.busy = false;
+    this.label = "Reference packs";
     this.packs = [];
     this.loading = false;
     this.error = "";
@@ -200,7 +202,7 @@ export class ReferencePackAttach extends LitElement {
     const attached = this.attached ?? [];
     return html`
       <div class="attach">
-        <div class="attach-label">Reference packs</div>
+        <div class="attach-label">${this.label}</div>
         ${attached.length > 0
           ? html`
             <div class="chips">

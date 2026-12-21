@@ -30,6 +30,7 @@ const BOOT_COMPONENTS = [
   "reference-pack-picker",
   "reference-pack-manager",
   "reference-pack-attach",
+  "reference-pack-select",
   "timeline-detail",
   "job-monitor",
 ];
