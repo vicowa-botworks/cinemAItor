@@ -169,5 +169,12 @@ a PR whose branch owes unit work is tracked as delivery-factory #159.
 
 ## What is still owed (unchanged by this addendum)
 
-- Work item 2 (bundle snapshot + bulk apply) and work item 3 (continuity findings): the settled
-  designs in the first section stand; the do-not-merge banner on PR #228 stands until both land.
+- **Work item 3 (continuity pack-coverage findings): LANDED 2026-12-22** on this branch (D-0034) —
+  the three finding classes (`cast-no-character`, `dangling-pack-item`, `pack-kind-mismatch`) in
+  `backend/src/services/continuity.ts`, the `loadContinuityInput` loader wiring in
+  `backend/src/routes/scenes.ts`, and `backend/tests/continuity_packs.test.ts`. The kind-fit rule's
+  generation-kinds derivation is recorded as a heuristic in D-0034.
+- **Work item 2 (bundle snapshot + bulk apply): still owed.** The settled design in the first
+  section stands (routes `POST /api/v1/scenes/:id/bundle` + `/bundle/apply`, snapshot sources, role
+  defaults, `-2`/`-3` alias collisions, idempotent apply, scene-detail + per-shot UI). The
+  do-not-merge banner on PR #228 stands until work item 2 lands.

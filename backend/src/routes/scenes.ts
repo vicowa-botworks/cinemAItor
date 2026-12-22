@@ -21,13 +21,63 @@ import {
 import { getAssetVersion } from "@cinemaItor/db/assets.ts";
 import { getProjectAccessible } from "@cinemaItor/db/projects.ts";
 import { getLatestPromptVersionFor } from "@cinemaItor/db/prompt_versions.ts";
+import { listReferencesForSource } from "@cinemaItor/db/references.ts";
+import { getPackById, listPackItemDetails } from "@cinemaItor/db/reference_packs.ts";
 import { listPanels, listStoryboards } from "@cinemaItor/db/storyboards.ts";
 import { batchGenerateScene, generateScene } from "@cinemaItor/services/creative_generation.ts";
 import { parseReferenceInputs } from "@cinemaItor/services/asset_generation.ts";
-import { analyzeContinuity, type ContinuityInput } from "@cinemaItor/services/continuity.ts";
+import { refMediaKind } from "@cinemaItor/services/adapters.ts";
+import {
+  analyzeContinuity,
+  type ContinuityInput,
+  type ContinuityPackItemRow,
+  type ContinuityPackRow,
+} from "@cinemaItor/services/continuity.ts";
 import { badRequest, notFound, unauthorized } from "@cinemaItor/errors.ts";
 import type { OperationMeta } from "@cinemaItor/openapi/types.ts";
 import { deviceProperty, errorResponses, ref } from "@cinemaItor/openapi/types.ts";
+
+/**
+ * Pack data for the continuity report's pack-aware findings (issue #221 work
+ * item 3): each distinct attached pack expanded to its items, carrying the
+ * asset_missing flag the dangling-item rule needs. A pack-less project collects
+ * no ids, the map stays empty, and the analyzer gates every pack rule on it —
+ * the report is byte-identical to the pre-pack one.
+ */
+function buildContinuityPacks(packIds: Iterable<string>): Record<string, ContinuityPackRow> {
+  const packs: Record<string, ContinuityPackRow> = {};
+  for (const packId of new Set(packIds)) {
+    const pack = getPackById(packId);
+    if (!pack) continue;
+    const items: ContinuityPackItemRow[] = listPackItemDetails(packId).map((item) => ({
+      asset_id: item.asset_id,
+      role: item.role,
+      asset_missing: item.asset.status === "deleted",
+    }));
+    packs[packId] = { id: packId, display_name: pack.display_name, items };
+  }
+  return packs;
+}
+
+/**
+ * The media kinds a scene's generation task consumes (issue #221 work item 3,
+ * rule 9): the kinds of its non-pack prompt references, classified by the
+ * adapter's own kind rule (refMediaKind) so the report mirrors the adapter
+ * without duplicating it. A scene with no prompt references has no signal and
+ * gets an empty list, which makes the kind-fit rule skip it.
+ */
+function sceneGenerationKinds(userId: number, sceneId: string): string[] {
+  const prompt = creativePromptFor("scene", sceneId, userId);
+  if (!prompt) return [];
+  const kinds = new Set<string>();
+  for (const ref of listReferencesForSource("scene", prompt.version_id)) {
+    if (!ref.asset_version_id) continue;
+    const version = getAssetVersion(ref.asset_version_id);
+    if (!version) continue;
+    kinds.add(refMediaKind(version.mime_type, version.format));
+  }
+  return [...kinds];
+}
 
 function loadContinuityInput(projectId: string, userId: number): ContinuityInput {
   const boards = listStoryboards(userId, { project_id: projectId });
@@ -45,6 +95,7 @@ function loadContinuityInput(projectId: string, userId: number): ContinuityInput
       clip_created_at: p.generated_clip_asset_version_id
         ? getAssetVersion(p.generated_clip_asset_version_id)?.created_at ?? null
         : null,
+      pack_ids: p.reference_pack_ids,
     }))
   );
   const scenes = listScenes(userId, { project_id: projectId });
@@ -59,16 +110,28 @@ function loadContinuityInput(projectId: string, userId: number): ContinuityInput
       clip_created_at: s.generated_asset_version_id
         ? getAssetVersion(s.generated_asset_version_id)?.created_at ?? null
         : null,
+      pack_ids: s.reference_pack_ids,
     }))
   );
+  const allPackIds = [
+    ...panels.flatMap((p) => p.pack_ids ?? []),
+    ...scenes.flatMap((s) => s.reference_pack_ids),
+    ...shots.flatMap((s) => s.pack_ids ?? []),
+  ];
+  const packs = buildContinuityPacks(allPackIds);
   return {
     panels,
     scenes: scenes.map((s) => ({
       id: s.id,
       name: s.name,
       target_duration: s.target_duration,
+      pack_ids: s.reference_pack_ids,
+      generation_kinds: sceneGenerationKinds(userId, s.id),
     })),
     shots,
+    // Omitted entirely for a pack-less project so the report shape is
+    // byte-identical to the pre-pack one (the analyzer gates on its presence).
+    ...(Object.keys(packs).length > 0 ? { packs } : {}),
   };
 }
 
