@@ -42,3 +42,21 @@
   Build) gate the merge on PR #235; mergeable against main at open time (no conflicts).
 - No known open items on this branch. The compiler entry shape and the backend manifest are
   deliberately untouched (see Scope above).
+
+## 2026-12-22 correction — review state after the docs push (supersedes "No known open items")
+
+- Measured after the `ece8528` push: hermesvicowa had reviewed the code head `becddb5` and
+  **approved** it (submitted 2026-12-22T01:40:55Z). The `ece8528` docs-only push moved head past the
+  reviewed commit, so that approval now reads **DISMISSED** and `mergeStateStatus` reads `BLOCKED`
+  until a reviewer is asked again — this repo does not carry an approval across a new head. The code
+  delta `becddb5..ece8528` is docs-only (`NEXT/issue-234.md` only, per `git diff --stat`).
+- `abox pr-review-requests` now reads `users: []`, `teams: []` — the review request was consumed by
+  the submission and not re-populated by the dismissal — so the PR reads `needs_reviewer`. The
+  re-request is the supervisor's path on its next activation, not this unit's.
+- The dismissal is recorded on the pull request as a comment (`pull/235#issuecomment-7933648154`).
+  The factory skill's body-rewrite routes are both refused by the abox shim — `gh pr edit` ("no abox
+  verb") and `gh issue edit` (label-only verb, RC=2) — so `gh pr comment` is the only working
+  in-band mechanism.
+- This supersedes the "No known open items on this branch" line above: the open item is the review
+  re-request, which the supervisor owns. The branch's code itself is unchanged and was approved at
+  `becddb5`.
