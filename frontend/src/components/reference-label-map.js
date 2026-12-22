@@ -1,6 +1,6 @@
 import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
-import { compileReferenceLabelMap } from "../reference-manifest.js";
+import { chipTagFor, compileReferenceLabelMap } from "../reference-manifest.js";
 
 /**
  * reference-label-map — the read-only "picture map" beside the prompt on the
@@ -59,6 +59,9 @@ export class ReferenceLabelMap extends LitElement {
     .tag {
       font-weight: 600;
       color: var(--accent, #9ecbff);
+    }
+    .tag-unresolved {
+      color: var(--color-warning, #d9a441);
     }
     .slug {
       font-family: var(--mono, monospace);
@@ -136,30 +139,39 @@ export class ReferenceLabelMap extends LitElement {
       `;
     }
 
-    const { entries } = compileReferenceLabelMap(this.references, this._resolved);
+    const { entries } = compileReferenceLabelMap(
+      this.references,
+      this._resolved,
+    );
     if (entries.length === 0) return html``;
 
     return html`
       <div class="map">
         <div class="map-title">Reference label map</div>
         <div class="chips">
-          ${entries.map(
-            (entry) =>
-              html`
-                <span class="chip" title="position ${entry.position} · role ${entry.role}">
-                  ${entry.label
-                    ? html`<span class="tag">${entry.label}</span>`
-                    : html`<span class="tag">${entry.slot}</span>`}
-                  <span class="slug"
-                    >@${entry.slug}${entry.version_number !== null
-                      ? `:v${entry.version_number}`
-                      : ""}</span
-                  >
-                  ${entry.alias ? html`<span class="alias">(alias “${entry.alias}”)</span>` : ""}
-                  <span class="role">role: ${entry.role}</span>
-                </span>
-              `,
-          )}
+          ${entries.map((entry) => {
+            const chipTag = chipTagFor(entry);
+            return html`
+              <span class="chip" title="position ${entry
+                .position} · role ${entry.role}">
+                ${chipTag.unresolved
+                  ? html`
+                    <span
+                      class="tag tag-unresolved"
+                      title="asset metadata could not be resolved (deleted or fetch failed)"
+                    >${chipTag.text}</span>
+                  `
+                  : html`<span class="tag">${chipTag.text}</span>`}
+                <span class="slug"
+                  >@${entry.slug}${entry.version_number !== null
+                    ? `:v${entry.version_number}`
+                    : ""}</span
+                >
+                ${entry.alias ? html`<span class="alias">(alias “${entry.alias}”)</span>` : ""}
+                <span class="role">role: ${entry.role}</span>
+              </span>
+            `;
+          })}
         </div>
         <div class="hint">
           Deterministic labels for the references above — the same labels the

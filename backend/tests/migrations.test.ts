@@ -108,6 +108,7 @@ describe("migrations", () => {
         "0033_smoke_test_runs.sql",
         "0034_reference_packs.sql",
         "0035_derived_media_cache.sql",
+        "0036_delete_path_cascades.sql",
       ]);
       assertEquals(first.skipped, []);
       const second = runMigrations(db);
@@ -148,12 +149,13 @@ describe("migrations", () => {
         "0033_smoke_test_runs.sql",
         "0034_reference_packs.sql",
         "0035_derived_media_cache.sql",
+        "0036_delete_path_cascades.sql",
       ]);
       assertEquals(
         (db.prepare("SELECT COUNT(*) AS n FROM schema_migrations").get() as {
           n: number;
         }).n,
-        35,
+        36,
       );
     } finally {
       db.close();
@@ -200,6 +202,7 @@ describe("migrations", () => {
       "0033_smoke_test_runs.sql",
       "0034_reference_packs.sql",
       "0035_derived_media_cache.sql",
+      "0036_delete_path_cascades.sql",
     ]);
   });
 
@@ -378,6 +381,158 @@ describe("migrations", () => {
         }).n,
         1,
         "asset_versions must survive the 0031 assets rebuild",
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("0036 rebuild keeps data, cleans orphans, and the cascades fire", () => {
+    const db = new Database(":memory:");
+    try {
+      // Apply every migration except 0036 so it is the only pending one.
+      const dir = new URL("../src/db/migrations/", import.meta.url);
+      db.exec(
+        `CREATE TABLE IF NOT EXISTS schema_migrations (
+           name TEXT PRIMARY KEY,
+           applied_at TEXT NOT NULL
+         )`,
+      );
+      const files = [...Deno.readDirSync(dir.pathname)]
+        .filter((e) => e.isFile && e.name.endsWith(".sql"))
+        .map((e) => e.name)
+        .sort()
+        .filter((name) => !name.startsWith("0036"));
+      for (const name of files) {
+        db.exec(Deno.readTextFileSync(new URL(name, dir)));
+        db.exec(
+          `INSERT INTO schema_migrations (name, applied_at) VALUES ('${name}', '2026-01-01T00:00:00.000Z')`,
+        );
+      }
+
+      const now = "2026-01-01T00:00:00.000Z";
+      db.exec(
+        `INSERT INTO users (email, password_hash, display_name, role, created_at, updated_at)
+         VALUES ('m0036@example.com', 'salt:hash', 'M0036', 'admin', '${now}', '${now}')`,
+      );
+      // Real rows on both delete paths…
+      db.exec(
+        `INSERT INTO llm_conversations (id, user_id, title, created_at, updated_at)
+         VALUES ('conv-1', 1, 'kept', '${now}', '${now}')`,
+      );
+      db.exec(
+        `INSERT INTO llm_messages (conversation_id, role, content, synthetic, created_at)
+         VALUES ('conv-1', 'user', 'kept message', 0, '${now}')`,
+      );
+      db.exec(
+        `INSERT INTO models (id, name, version, backend, created_at, updated_at)
+         VALUES ('m-1', 'kept-model', '1.0', 'local_cli', '${now}', '${now}')`,
+      );
+      db.exec(
+        `INSERT INTO task_type_defaults (task_type, model_id, updated_at)
+         VALUES ('text_to_image', 'm-1', '${now}')`,
+      );
+      // …and orphan rows the new constraints would reject. The defaults
+      // orphan inserts freely (the table has no FK until 0036); the message
+      // orphan needs the FK off for the same reason no real database ever
+      // grew one — the FK has been enforced since 0025.
+      db.exec(
+        `INSERT INTO task_type_defaults (task_type, model_id, updated_at)
+         VALUES ('image_to_video', 'ghost-model', '${now}')`,
+      );
+      db.exec("PRAGMA foreign_keys=OFF");
+      db.exec(
+        `INSERT INTO llm_messages (conversation_id, role, content, synthetic, created_at)
+         VALUES ('ghost-conversation', 'user', 'orphan', 0, '${now}')`,
+      );
+      db.exec("PRAGMA foreign_keys=ON");
+
+      const result = runMigrations(db);
+      assertEquals(result.applied, ["0036_delete_path_cascades.sql"]);
+
+      // The orphans are swept; the real rows survived the rebuild.
+      assertEquals(
+        (db.prepare("SELECT COUNT(*) AS n FROM task_type_defaults").get() as {
+          n: number;
+        }).n,
+        1,
+        "the orphan default must be swept and the real one kept",
+      );
+      assertEquals(
+        (db.prepare("SELECT COUNT(*) AS n FROM llm_messages").get() as {
+          n: number;
+        }).n,
+        1,
+        "the orphan message must be swept and the real one kept",
+      );
+
+      // No FK violation remains anywhere in the database.
+      assertEquals(db.prepare("PRAGMA foreign_key_check").all(), []);
+
+      // Both FKs exist and declare CASCADE.
+      for (
+        const [table, column] of [
+          ["llm_messages", "conversation_id"],
+          ["task_type_defaults", "model_id"],
+        ] as const
+      ) {
+        const fks = db.prepare(`PRAGMA foreign_key_list(${table})`).all() as unknown as {
+          from: string;
+          on_delete: string;
+        }[];
+        const fk = fks.find((f) => f.from === column);
+        assert(fk, `expected an FK on ${table}.${column}`);
+        assertEquals(
+          fk.on_delete,
+          "CASCADE",
+          `${table}.${column} must declare ON DELETE CASCADE`,
+        );
+      }
+
+      // The message index survived the rebuild.
+      const indexes = db.prepare("PRAGMA index_list(llm_messages)").all() as unknown as {
+        name: string;
+      }[];
+      assert(
+        indexes.some((i) => i.name === "idx_llm_messages_conversation"),
+        "idx_llm_messages_conversation must be recreated by 0036",
+      );
+
+      // The cascades fire through the enforced connection: deleting a
+      // conversation carries its messages, deleting a model carries its
+      // default rows — the schema now owns both paths.
+      db.exec("DELETE FROM llm_conversations WHERE id = 'conv-1'");
+      assertEquals(
+        (db.prepare("SELECT COUNT(*) AS n FROM llm_messages").get() as {
+          n: number;
+        }).n,
+        0,
+        "the conversation delete must cascade into llm_messages",
+      );
+      db.exec("DELETE FROM models WHERE id = 'm-1'");
+      assertEquals(
+        (db.prepare("SELECT COUNT(*) AS n FROM task_type_defaults").get() as {
+          n: number;
+        }).n,
+        0,
+        "the model delete must cascade into task_type_defaults",
+      );
+
+      // AUTOINCREMENT continued past the rebuilt table's ids (no reuse).
+      db.exec(
+        `INSERT INTO llm_conversations (id, user_id, title, created_at, updated_at)
+         VALUES ('conv-2', 1, 'second', '${now}', '${now}')`,
+      );
+      db.exec(
+        `INSERT INTO llm_messages (conversation_id, role, content, synthetic, created_at)
+         VALUES ('conv-2', 'user', 'after rebuild', 0, '${now}')`,
+      );
+      const lastId = (db.prepare("SELECT MAX(id) AS m FROM llm_messages").get() as {
+        m: number;
+      }).m;
+      assert(
+        lastId >= 3,
+        "a post-rebuild insert must not reuse the swept rows' ids",
       );
     } finally {
       db.close();

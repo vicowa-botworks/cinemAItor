@@ -3,6 +3,8 @@ import { assert, assertEquals, assertThrows } from "@std/assert";
 import * as schema from "../src/db/schema.ts";
 import { getDb, resetDb } from "../src/db/database.ts";
 import { createProject } from "../src/db/projects.ts";
+import { createScene, createShot, getScene, getShot } from "../src/db/scenes.ts";
+import { createPanel, createStoryboard } from "../src/db/storyboards.ts";
 import { createAsset, createAssetVersion } from "../src/db/assets.ts";
 import {
   addPackItem,
@@ -195,6 +197,44 @@ describe("reference packs repository", () => {
     assert(deletePack(admin, pack.id));
     assertEquals(getPackById(pack.id), undefined);
     assertEquals(listPackItems(pack.id), []);
+  });
+
+  it("deleting a pack strips its id from scene, shot and panel attachments", async () => {
+    const gone = createPack({ unique_slug: "gone", display_name: "Gone" }, owner);
+    const keeper = createPack({ unique_slug: "keeper", display_name: "Keeper" }, owner);
+
+    const scene = await createScene(owner, {
+      project_id: projectId,
+      name: "Opening",
+      reference_pack_ids: [gone.id, keeper.id],
+    });
+    const shot = await createShot(owner, scene.id, {
+      shot_order: 1,
+      reference_pack_ids: [gone.id],
+    });
+    const board = createStoryboard(owner, { project_id: projectId, name: "Act 1" });
+    const panel = await createPanel(owner, board.id, {
+      panel_order: 1,
+      reference_pack_ids: [gone.id],
+    });
+    // An object that never attached the deleted pack keeps its own list.
+    const untouched = await createScene(owner, {
+      project_id: projectId,
+      name: "Later",
+      reference_pack_ids: [keeper.id],
+    });
+
+    assert(deletePack(admin, gone.id));
+
+    // The deleted pack's id is stripped everywhere it was attached; the
+    // co-attached keeper survives (issue #226, D-0023).
+    assertEquals(getScene(scene.id, owner)?.reference_pack_ids, [keeper.id]);
+    assertEquals(getShot(shot.id, owner)?.reference_pack_ids, []);
+    const panelRow = getDb().prepare(
+      "SELECT reference_pack_ids_json FROM storyboard_panels WHERE id = ?",
+    ).get(panel.id) as { reference_pack_ids_json: string };
+    assertEquals(parsePackIds(panelRow.reference_pack_ids_json), []);
+    assertEquals(getScene(untouched.id, owner)?.reference_pack_ids, [keeper.id]);
   });
 
   it("items normalize roles, enforce alias uniqueness and append positions", () => {
