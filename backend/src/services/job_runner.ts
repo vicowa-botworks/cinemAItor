@@ -367,16 +367,17 @@ export function startJobRunner(options: JobRunnerOptions = {}): JobRunner {
           `Input file for asset version ${ref.asset_id}#${ref.version_number} is missing from disk`,
         );
       });
-      refs.push({
+      const pushed: AdapterInputRef = {
         ...ref,
         file_path: version.file_path,
         format: version.format,
         mime_type: version.mime_type,
-      });
+      };
+      refs.push(pushed);
       // Derived-media cache (issue #221, D-0022): prepare the reference
       // through the cache — advisory, so any cache failure keeps the source
       // file resolved above and the job proceeds.
-      await prepareDerivedMedia(job, refs[refs.length - 1], index, version);
+      await prepareDerivedMedia(job, pushed, index, version);
     }
     return refs;
   }

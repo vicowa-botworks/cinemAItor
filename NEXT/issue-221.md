@@ -134,3 +134,40 @@ work items 2 and 3 above are unchanged and still owed.
 - Phase-marker gap, recorded for honesty: this tick missed the `implement start/end` boundary (the
   resolution commit landed between the allocator read and the `decision end` marker); markers exist
   for recon-end, decision, verify, push, pr only.
+
+---
+
+# 2026-12-22 addendum — follow-up session (PR #228 review findings, D-0033)
+
+Dated addendum; the sections above stand as written. This session was directed by the operator after
+the queue stalled the branch in `awaiting_review` with work owed — the missing continuation path for
+a PR whose branch owes unit work is tracked as delivery-factory #159.
+
+## What this addendum ships (review findings 1–4, all four)
+
+- **Finding 3 — re-priced first, because the addendum above priced it wrong.** The pad filter
+  `pad=W:H:-1:0:0` is not "cosmetic/not centered": ffmpeg parses the trailing `0` as the pad color
+  and rejects it (rc 234 — reproduced three ways by hermesvicowa and again here on ffmpeg 8.0.1), so
+  every image derivation failed on any host with ffmpeg and fell back to source: the headline use
+  case silently did nothing. The mock suite only passed on hosts without ffmpeg (measured on this
+  host: 6 of 10 steps failed before the pin), which is how the invalid filter reached the branch.
+  Fixed: centered valid filter `pad=W:H:(ow-iw)/2:(oh-ih)/2:black` (D-0033); the mock suite is
+  pinned hermetic (`FFMPEG_PATH=/nonexistent/ffmpeg-for-tests` in `before()`); and
+  `backend/tests/derived_media_real.test.ts` + the CI job "Derivation (real ffmpeg)" now cover the
+  production derivation path (image WxH through the pad filter, MP4 remux of a compatible source,
+  codec pre-check on a VP9/Opus webm).
+- **Finding 2 — codec pre-check, not transcode (D-0033).** `-c copy` of VP9/AV1 or Opus/Vorbis
+  sources either fails or (measured at `72223e5` on ffmpeg 8.0.1: the VP9/Opus webm passed the remux
+  without error) produces a container the video loader may not read. `mp4IncompatibleCodecs` probes
+  the streams before the remux; incompatible sources keep the source file through the existing
+  advisory fallback. Transcode was rejected: re-encoding an advisory cache's input changes bytes and
+  costs CPU for a fallback the contract already handles.
+- **Finding 1**: `derived_media_cache` added to `ALL_TABLES` in `backend/src/db/database.ts` —
+  isolation no longer depends on the FK cascade order masking the gap.
+- **Finding 4**: `job_runner.ts` holds the just-pushed ref in a local `const` (`pushed`) instead of
+  re-indexing `refs[refs.length - 1]`.
+
+## What is still owed (unchanged by this addendum)
+
+- Work item 2 (bundle snapshot + bulk apply) and work item 3 (continuity findings): the settled
+  designs in the first section stand; the do-not-merge banner on PR #228 stands until both land.

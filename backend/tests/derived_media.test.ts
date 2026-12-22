@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, it } from "@std/testing/bdd";
+import { after, afterEach, before, beforeEach, describe, it } from "@std/testing/bdd";
 import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import * as schema from "../src/db/schema.ts";
 import { getDb, resetDb } from "../src/db/database.ts";
@@ -26,6 +26,18 @@ function sourceFile(bytes: string): string {
 }
 
 describe("derived-media cache (issue #221)", () => {
+  // Hermetic (D-0032, hermesvicowa re-review 2026-12-22T16:00:06Z): this suite
+  // exercises the mock engine only; without the pin the suite's result depends
+  // on the host (measured: 6 of 10 steps fail on an ffmpeg-present host — how
+  // the invalid pad filter reached the branch). Real-engine coverage lives in
+  // derived_media_real.test.ts and the CI job "Derivation (real ffmpeg)".
+  before(() => {
+    Deno.env.set("FFMPEG_PATH", "/nonexistent/ffmpeg-for-tests");
+  });
+  after(() => {
+    Deno.env.delete("FFMPEG_PATH");
+  });
+
   beforeEach(() => {
     resetDb();
     getDb(":memory:");

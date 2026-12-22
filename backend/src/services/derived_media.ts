@@ -16,6 +16,9 @@
  *   video:mp4              — video reference remuxed to a canonical MP4
  *                             container (lossless -c copy), so workflows get
  *                             a container their video loader definitely reads.
+ *                             A codec pre-check keeps sources whose codecs
+ *                             cannot live in MP4 (VP9/AV1, Opus/Vorbis) on the
+ *                             source file rather than forcing a remux (D-0032).
  *
  * Audio references are not prepared in this phase; the index accepts any
  * future purpose string without a migration.
@@ -44,6 +47,13 @@ import { type AdapterInputRef } from "./adapters.ts";
 import { isFfmpegAvailable } from "./media_proxy.ts";
 
 const DERIVED_TIMEOUT_MS = 120_000;
+// MP4-compatible codec sets (D-0032), conservative by design: a false
+// negative only costs a cache entry (the advisory contract serves the
+// source), while a false positive would cache a container the video loader
+// may not read. Names as ffmpeg's `-i` stderr prints them, lowercased.
+const MP4_VIDEO_CODECS = new Set(["h264", "hevc", "mpeg4", "mpeg2video"]);
+const MP4_AUDIO_CODECS = new Set(["aac", "mp3", "ac3", "eac3"]);
+const PROBE_TIMEOUT_MS = 15_000;
 const MOCK_MARKER = "CINEMAITOR-DERIVED-MOCK";
 
 export interface DerivedPurpose {
@@ -122,11 +132,72 @@ async function mockDerive(
   return { path, ext, engine: "mock" };
 }
 
+/**
+ * Codecs of `sourcePath` that cannot live in an MP4 container (D-0032), read
+ * from ffmpeg's `-i` stderr. `ffmpeg -i` with no output file exits non-zero;
+ * the stream lines are on stderr either way. A probe failure (unreadable
+ * file) yields no codecs and the remux path reports the failure as before.
+ */
+async function mp4IncompatibleCodecs(
+  sourcePath: string,
+  ffmpegPath: string,
+): Promise<string[]> {
+  const child = new Deno.Command(ffmpegPath, {
+    args: ["-hide_banner", "-i", sourcePath],
+    stdout: "null",
+    stderr: "piped",
+  }).spawn();
+  const timer = setTimeout(() => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // already exited
+    }
+  }, PROBE_TIMEOUT_MS);
+  Deno.unrefTimer(timer);
+  try {
+    const { stderr } = await child.output();
+    const text = new TextDecoder().decode(stderr);
+    const found = new Set<string>();
+    for (
+      const match of text.matchAll(
+        /Stream #\d+[:.]\d+.*?: (Video|Audio): ([A-Za-z0-9_]+)/g,
+      )
+    ) {
+      const kind = match[1];
+      const codec = match[2].toLowerCase();
+      if (kind !== "Video" && kind !== "Audio") continue;
+      const known = kind === "Video" ? MP4_VIDEO_CODECS : MP4_AUDIO_CODECS;
+      if (!known.has(codec)) found.add(codec);
+    }
+    return [...found];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function ffmpegDerive(
   sourcePath: string,
   purpose: DerivedPurpose,
 ): Promise<DerivedResult> {
   const config = loadConfig();
+  if (purpose.kind === "video") {
+    // D-0032: `-c copy` of VP9/AV1/Opus/Vorbis sources either fails or
+    // (measured at 72223e5) produces a container the video loader may not
+    // read; the pre-check keeps such sources on the source file instead.
+    // The advisory contract already serves the source correctly.
+    const incompatible = await mp4IncompatibleCodecs(
+      sourcePath,
+      config.ffmpegPath,
+    );
+    if (incompatible.length > 0) {
+      throw new Error(
+        `codec pre-check: ${
+          incompatible.join(", ")
+        } cannot live in an MP4 container — keeping the source file`,
+      );
+    }
+  }
   const ext = purpose.kind === "image" ? "png" : "mp4";
   const path = await Deno.makeTempFile({ suffix: `.${ext}` });
   const args = purpose.kind === "image"
@@ -135,7 +206,7 @@ async function ffmpegDerive(
       "-i",
       sourcePath,
       "-vf",
-      `scale=${purpose.width}:${purpose.height}:force_original_aspect_ratio=decrease,pad=${purpose.width}:${purpose.height}:-1:0:0`,
+      `scale=${purpose.width}:${purpose.height}:force_original_aspect_ratio=decrease,pad=${purpose.width}:${purpose.height}:(ow-iw)/2:(oh-ih)/2:black`,
       "-frames:v",
       "1",
       path,
