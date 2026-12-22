@@ -1,6 +1,7 @@
 import { describe, it } from "jsr:@std/testing/bdd";
 import { assertEquals } from "jsr:@std/assert";
 import {
+  chipTagFor,
   compileReferenceLabelMap,
   mediaKindForAssetType,
   ROLE_LABELS,
@@ -32,7 +33,11 @@ describe("taxonomy mirror (D-0019)", () => {
 
   it("source roles and slot nouns match the backend taxonomy exactly", () => {
     assertEquals(SOURCE_ROLES, ["reference", "video", "audio"]);
-    assertEquals(SLOT_LABELS, { image: "Picture", video: "Video", audio: "Audio" });
+    assertEquals(SLOT_LABELS, {
+      image: "Picture",
+      video: "Video",
+      audio: "Audio",
+    });
   });
 
   it("maps asset type families to media kinds", () => {
@@ -212,5 +217,49 @@ describe("compileReferenceLabelMap", () => {
     assertEquals(entries[0].label, "<Character 1>");
     assertEquals(entries[0].media_kind, null);
     assertEquals(entries[0].slot, null);
+  });
+
+  it("leaves both label and slot null for a source role with unresolved metadata (#234)", () => {
+    // The both-null shape the chip's degradation branch keys on: a source role
+    // (no role label by design) whose asset metadata fetch failed or whose
+    // asset was deleted — the slot needs a media kind, the kind needs metadata.
+    const { entries } = compileReferenceLabelMap(
+      [{ asset_id: "gone", role: "reference" }],
+      new Map(), // nothing resolved
+    );
+    assertEquals(entries.length, 1);
+    assertEquals(entries[0].label, null);
+    assertEquals(entries[0].slot, null);
+    assertEquals(entries[0].slug, "gone");
+  });
+});
+
+describe("chipTagFor (#234)", () => {
+  it("prefers the role label", () => {
+    assertEquals(
+      chipTagFor({ label: "<Character 1>", slot: "<Picture 1>" }),
+      { text: "<Character 1>", unresolved: false },
+    );
+  });
+
+  it("falls back to the media slot for source roles with resolved metadata", () => {
+    assertEquals(
+      chipTagFor({ label: null, slot: "<Picture 1>" }),
+      { text: "<Picture 1>", unresolved: false },
+    );
+  });
+
+  it("renders the explicit unresolved marker when neither resolved", () => {
+    assertEquals(chipTagFor({ label: null, slot: null }), {
+      text: "unresolved",
+      unresolved: true,
+    });
+  });
+
+  it("degrades a missing entry to the marker rather than an empty tag", () => {
+    assertEquals(chipTagFor(undefined), {
+      text: "unresolved",
+      unresolved: true,
+    });
   });
 });
