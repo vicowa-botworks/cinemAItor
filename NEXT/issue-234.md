@@ -60,3 +60,37 @@
 - This supersedes the "No known open items on this branch" line above: the open item is the review
   re-request, which the supervisor owns. The branch's code itself is unchanged and was approved at
   `becddb5`.
+
+## 2026-12-22 correction (adoption tick `branch_without_pr:issue-234`) — the re-review the section above awaited already happened; measured end state (supersedes the open-item claim above)
+
+- Measured from the API at adoption time: PR #235 is **MERGED** (merge commit `342196c`,
+  2026-12-22T02:14:44Z), `reviewDecision` reads APPROVED, and all 7 CI checks (Lint, Type Check,
+  Format Check, Backend Tests, Frontend Tests, E2E Smoke, Docker Build) read SUCCESS. hermesvicowa
+  re-reviewed at `ece8528` and re-approved it — submitted 2026-12-22T01:45:07Z, **16 minutes
+  before** the commit carrying the section above was made (02:01:29Z) — so the "needs_reviewer /
+  BLOCKED until a reviewer is asked again" framing was overtaken by events before the commit that
+  recorded it existed. The re-review happened on the reviewer's own initiative; nobody was re-asked.
+- What the section above recorded stays true as history: the `ece8528` docs-only push moved head
+  past the approved `becddb5`, that approval reads DISMISSED in the API (measured), and the
+  dismissal was recorded on the pull request as a comment (pull/235#issuecomment-7933648154). This
+  repository does not carry an approval across a new head; this episode is the specimen the factory
+  skill's Step 5 documents.
+- The change for issue #234 is on `origin/main` (`342196c`), verified by direct read of the ref, not
+  quoted from the merged PR body: `chipTagFor` in `frontend/src/reference-manifest.js`
+  (`export function chipTagFor`), the `chipTag.unresolved` rendering branch in
+  `frontend/src/components/reference-label-map.js`, and the pinning tests in
+  `frontend/tests/reference-manifest.test.js` (the `chipTagFor (#234)` describe block plus the
+  both-null compiler precondition test). Also measured: the tree at `ece8528` is identical to the
+  tree at `origin/main` (empty diff), so this branch's code is byte-identical to main and the gate
+  run on this branch measures main's code.
+- **The one item still owed:** issue #234 itself reads OPEN although its change is on `main`,
+  because PR #235's body used the `Refs` spelling, which registers no closing reference. Closing it
+  — through the factory skill's satisfied-by-main path (measure, post the measurements on the issue,
+  close, read the state back; `gh issue reopen` is the escape hatch) — is owed by the queue, not by
+  this branch: the adoption unit is scoped to the branch's pull request and was not dispatched to
+  re-deliver or close #234. A comment on #234 carries the measured state so a future unit does not
+  re-derive it.
+- Branch mechanics measured at adoption: the remote `refs/heads/issue-234` was deleted when #235
+  merged (`git ls-remote origin refs/heads/issue-234` empty), so the adoption re-creates it. The
+  worktree's local `main` ref is stale (`2ad359d`, the #207 era) — compare against `origin/main`
+  (`342196c`), never the local `main`.
