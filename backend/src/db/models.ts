@@ -525,14 +525,12 @@ export function deleteModel(userId: number, id: string): boolean {
   const existing = getModel(id);
   if (!existing) return false;
   const db = getDb();
-  // The driver enforces FKs (PRAGMA foreign_keys=1, measured), but the two
-  // child tables are covered differently: model_benchmarks.model_id declares
-  // ON DELETE CASCADE (migration 0020), so the cascade fires when the model
-  // row goes — deleteBenchmarkResults is a redundant double safety, kept;
-  // task_type_defaults.model_id declares no FK at all (migration 0032), so
-  // its rows would dangle and are deleted explicitly.
+  // The driver enforces FKs (PRAGMA foreign_keys=1, measured). Both child
+  // tables declare ON DELETE CASCADE — model_benchmarks (migration 0020)
+  // and task_type_defaults (migration 0036) — so removing the model row
+  // carries them. deleteBenchmarkResults is a redundant double safety, kept
+  // per D-0025.
   deleteBenchmarkResults(id);
-  db.prepare("DELETE FROM task_type_defaults WHERE model_id = ?").run(id);
   db.prepare("DELETE FROM models WHERE id = ?").run(id);
   logAudit(userId, "model.remove", id, { name: existing.name });
   return true;

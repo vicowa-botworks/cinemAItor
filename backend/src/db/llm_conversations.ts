@@ -280,11 +280,10 @@ export function getConversation(
   };
 }
 
-/** Remove a conversation and its messages. The driver enforces FKs
- *  (PRAGMA foreign_keys=1, measured), and llm_messages.conversation_id
- *  declares a FK without ON DELETE CASCADE (migration 0025), so deleting a
- *  conversation while its messages still exist fails the constraint — the
- *  message rows are deleted first, explicitly. */
+/** Remove a conversation and its messages. The schema owns this path:
+ *  llm_messages.conversation_id declares ON DELETE CASCADE (migration 0036
+ *  rebuilt the table), so deleting the conversation row carries its messages
+ *  — there is no explicit child delete. */
 export function deleteConversation(
   id: string,
   userId: number,
@@ -292,13 +291,5 @@ export function deleteConversation(
 ): void {
   requireConversation(id, userId, isAdmin);
   const db = getDb();
-  db.exec("BEGIN");
-  try {
-    db.prepare("DELETE FROM llm_messages WHERE conversation_id = ?").run(id);
-    db.prepare("DELETE FROM llm_conversations WHERE id = ?").run(id);
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  db.prepare("DELETE FROM llm_conversations WHERE id = ?").run(id);
 }

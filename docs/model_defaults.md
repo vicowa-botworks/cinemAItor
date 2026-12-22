@@ -29,12 +29,12 @@ task-incompatible model (because a model was removed, disabled, or had its task 
 skipped silently and resolution falls through to the next tier. Generation must never fail because
 of a bookkeeping row, and the choice self-heals when the model is re-enabled.
 
-## Storage (migration 0032)
+## Storage (migrations 0032, 0036)
 
 ```sql
-CREATE TABLE IF NOT EXISTS task_type_defaults (
+CREATE TABLE task_type_defaults (
   task_type TEXT PRIMARY KEY,      -- canonical task type, e.g. 'text_to_image'
-  model_id TEXT NOT NULL,          -- models.id
+  model_id TEXT NOT NULL REFERENCES models(id) ON DELETE CASCADE,
   updated_at TEXT NOT NULL,
   updated_by_user_id INTEGER
 );
@@ -43,9 +43,10 @@ CREATE TABLE IF NOT EXISTS task_type_defaults (
 One row per task type, so "set the default" is an UPSERT that naturally replaces the previous choice
 — two models can never both claim to be the default for a task.
 
-`task_type_defaults.model_id` declares no FK (migration 0032), so removing a model never touches its
-rows by cascade — `deleteModel()` clears them explicitly. Disabling a model or editing its task
-types deliberately leaves the row in place (resolution skips it; re-enabling restores the choice).
+`task_type_defaults.model_id` declares `REFERENCES models(id) ON DELETE CASCADE` (migration 0036
+rebuilt the table), so `deleteModel()` clears a removed model's default rows by the schema — no
+explicit cleanup. Disabling a model or editing its task types deliberately leaves the row in place
+(resolution skips it; re-enabling restores the choice).
 
 **Project overrides** reuse the existing `projects.default_model_preferences_json`, now given a real
 contract: a JSON object mapping canonical task types to a model id, or `null` to clear one entry.
@@ -66,7 +67,6 @@ accepted, matching model registration). Malformed JSON or an unknown shape is a 
 | `listTaskTypeDefaults()`                                | `{ [taskType]: modelId }` for every stored row                                                                                                                                                                                           |
 | `getTaskTypeDefault(taskType)`                          | model id or `null`                                                                                                                                                                                                                       |
 | `setTaskTypeDefault(userId, taskType, modelId \| null)` | validates the task type; when `modelId` is non-null the model must exist, be enabled and support the task (400 otherwise); `null` deletes the row; returns `{ task_type, model_id }`; audits `model.default.set` / `model.default.clear` |
-| `clearTaskTypeDefaultsForModel(modelId)`                | called by `deleteModel`                                                                                                                                                                                                                  |
 | `projectModelPreferences(project)`                      | parsed, canonical-keyed map from the project row; malformed JSON → `{}`                                                                                                                                                                  |
 | `resolveDefaultModel(taskType, preferences?)`           | the default model the request would get: project entry → global row → `null`; validates each candidate (exists + enabled + supports the task) and skips invalid ones                                                                     |
 
@@ -147,8 +147,8 @@ instead of accepting any JSON.
 
 ## Tests
 
-- `migrations.test.ts`: 0032 filename in both lists, `task_type_defaults` in the table list, and
-  `schema_migrations` count 32
+- `migrations.test.ts`: 0032 filename in both lists, `task_type_defaults` in the table list, and the
+  `schema_migrations` count
 - `model_defaults.test.ts`
   - registry defaults: set / replace / clear one-per-task-type; dashed alias normalized; unknown
     task type rejected; a model that cannot serve the task rejected; `deleteModel` clears the row; a
