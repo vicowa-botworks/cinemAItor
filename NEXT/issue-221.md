@@ -73,3 +73,64 @@ below so the next unit resumes without recon.
   `migrations.test.ts` filename lists + count (memory #17).
 - Frontend untouched by this commit; the `derived_media` event type renders through the generic
   job-event log (no UI change needed for item 1).
+
+---
+
+# 2026-12-22 addendum — conflict:228 tick (PR #228 merge resolution)
+
+Dated addendum; the sections above stand as written. This tick resolved the merge conflict only —
+work items 2 and 3 above are unchanged and still owed.
+
+## What this tick shipped
+
+- **Merge of `origin/main` (`826167f`) into `issue-221`** — merge commit `f013556` (amended once
+  pre-push for `deno fmt`; the checkpoint it reverts to is `ce3cfa8`), decision **D-0031**
+  (`DECISIONS/D-0031.md`). PR #228 read CONFLICTING/DIRTY; the dispatch directive was to resolve
+  deliberately, keeping both intents.
+- The only conflicted file was `backend/tests/migrations.test.ts`: both sides appended a migration
+  line after `"0034_reference_packs.sql"` (ours `0035_derived_media_cache.sql`, main
+  `0036_delete_path_cascades.sql`) and both rewrote the same `schema_migrations` count `34` → `35`.
+  Resolution: both lines kept in numeric order in all three lists; the count reads **36** — git's
+  textual auto-merge had resolved it to `35` (byte-identical edits on both sides), which is correct
+  per parent and wrong for the merged tree. Verified by running the migrations test itself: 8/8
+  steps green, including main's new "0036 rebuild keeps data…" test, which stays valid post-merge
+  because its filter applies every migration except `0036` itself (so it also applies our `0035`).
+- No migration-number collision: `0035` (ours) and `0036` (main) are distinct; main's edits to
+  `0025`/`0032` migrations are comment-only corrections pointing at `0036`.
+
+## What is still owed (unchanged by this tick, plus the review findings)
+
+1. **Work item 2 — bundle snapshot + bulk apply** and **work item 3 — continuity findings**: still
+   NOT started; the design questions settled in the first section below stand. The PR body's
+   do-not-merge banner stands until both land (the PR body cannot be rewritten on this box's gh shim
+   — corrections ride `gh pr comment`).
+2. **Review finding 1 (should fix, hermesvicowa 2026-12-21)**: `derived_media_cache` is missing from
+   the `ALL_TABLES` truncation list in `backend/src/db/database.ts` — the reviewer measured the gap
+   as currently masked by the FK cascade on `asset_versions`, not safe. Rides with the follow-up
+   commits; deliberately NOT in this conflict-resolution merge.
+3. **Review finding 2 (design note)**: the `video:mp4` remux is `-c copy`
+   (`backend/src/services/derived_media.ts`), so sources whose codecs cannot live in MP4 (VP9/AV1
+   video, Opus/Vorbis audio — much of the repo's own webm fixtures) fail the remux and fall back to
+   source; the reviewer asked that a transcode path or codec pre-check be recorded here: **owed to
+   the follow-up unit** — decide transcode vs pre-check there; the advisory contract already handles
+   the fallback correctly (event reports `source-fallback`).
+4. **Review findings 3–4 (cosmetic/nit)**: the image pad is top-left (`pad=W:H:-1:0:0`), not
+   centered; `backend/src/services/job_runner.ts` mutates `refs[refs.length - 1]` where a local
+   `const` of the just-pushed ref would be less fragile. Fold into the follow-up commits.
+
+## Constraints a stranger would break (additions)
+
+- `backend/tests/migrations.test.ts` now covers **thirty-six** migration files (`0001`..`0036`, no
+  gap): the next migration is `0037` and must update the three filename lists AND the count `36` in
+  the same file (the renumber-on-clash rule still applies).
+- `check-decisions.py` (harness repo script) does NOT gate the product log — measured 2026-12-22:
+  `--log` refuses the product-style entries `D-0029` and `D-0022` identically to any new entry (it
+  only knows the exact bullets `Question/Options/Chose/Why/Checkpoint` with pipe-separated options),
+  its checkpoint-sha check resolves git against the harness repo where product shas do not exist,
+  and its no-arg union run reads the harness repo's own 575 filed logs, not this tree. Product
+  entries follow the product log's own convention (filed `DECISIONS/D-NNNN.md`, `·` heading,
+  "Options considered" / "Why the tie-break selected it" bullets — `D-0029` is the template). Do not
+  spend a tick making a product entry pass that script.
+- Phase-marker gap, recorded for honesty: this tick missed the `implement start/end` boundary (the
+  resolution commit landed between the allocator read and the `decision end` marker); markers exist
+  for recon-end, decision, verify, push, pr only.
