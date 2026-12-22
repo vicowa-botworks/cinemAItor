@@ -146,3 +146,21 @@ export function compileReferenceLabelMap(selection, assets) {
 
   return { entries, visible: entries.length > 0 };
 }
+
+/**
+ * The tag a label-map chip renders for one compiled entry (#234). Resolution
+ * order: the role label ("<Character 1>"), then the media slot ("<Picture 1>").
+ * Both are null only for a source role whose asset metadata could not be
+ * resolved — the fetch failed or the asset was deleted after selection (the
+ * picker only offers image/video/audio families, so a resolved asset always
+ * carries a media kind) — and the chip then carries the explicit "unresolved"
+ * marker instead of the empty span the old label/slot ternary rendered.
+ *
+ * @param entry one entry of compileReferenceLabelMap's result
+ * @returns {{ text: string, unresolved: boolean }}
+ */
+export function chipTagFor(entry) {
+  if (entry?.label) return { text: entry.label, unresolved: false };
+  if (entry?.slot) return { text: entry.slot, unresolved: false };
+  return { text: "unresolved", unresolved: true };
+}
