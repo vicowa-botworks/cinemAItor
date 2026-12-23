@@ -245,3 +245,66 @@ whether work item 2 is still owed.
 - The snapshot composition is the backend's alone (`composeGenerationReferences`): the frontend
   preview shows what the save response returned and never recomputes the set client-side (D-0035 —
   the D-0021 divergence precedent).
+
+---
+
+# 2026-12-22 addendum — delivery tick: the branch pushed, the citation drift fixed, the page aligned with the pushed head
+
+Dated addendum; the sections above stand as written. This tick was dispatched on the premise that
+the ledger still declared outstanding unit work at the pushed head — against the pushed head the
+premise was true. What the branch owed was delivery, not code.
+
+## What this tick found (measured, not taken on assertion)
+
+- `origin/issue-221` still sat at `46a59f1` — the head the reviewer last saw. Locally the branch was
+  ahead by work item 2 (`69310cb`, D-0035) and a docs-only `origin/main` sync (`ef3f48c`), plus this
+  page recording item 2 as landed. None of it had ever been pushed — work committed only in the
+  worktree leaves the pushed ledger declaring the work owed and the next dispatch re-reports the
+  same debt (memory #2327).
+- The `origin/main` sync brought main's own `D-0032` (the #232 merge-resolution decision) onto the
+  branch. The derived-media code cited `D-0032` six times (four in `services/derived_media.ts`, one
+  each in its two test files) meaning **D-0033** — the session planned D-0032, main took that
+  number, the comments never followed. The citations dangled while the branch carried no D-0032;
+  after the sync they silently resolved to the wrong document. hermesvicowa flagged exactly this on
+  the PR (2026-12-22T21:22Z): "One sed fixes it. It should land before or with the next base sync."
+
+## What this tick shipped
+
+- **`0cc1d5b`** — the six citations repointed to D-0033 (comment-only; D-0033 verified to cover
+  every cited topic: the codec pre-check `Chose`, the centered pad filter, the hermetic
+  `FFMPEG_PATH` pin, and the real-engine coverage in its Detail bullets).
+- **Gate at `0cc1d5b`**: green — `deno task lint` (197 files), `deno task check` (backend +
+  frontend, 427 files), `deno fmt --check` clean, backend suite 130 passed / 0 failed (953 steps;
+  the single ignored step is the availability-gated GGUF smoke), frontend 99 passed / 0 failed (616
+  steps).
+- **Delivery act**: pre-push read — PR #228 `reviewDecision` empty (no approval existed for the push
+  to spend), head still `46a59f1`, remote ref unchanged — then pushed `46a59f1..<head>` (work item
+  2, the main sync, the citation fix, this addendum). Read-back
+  (`git ls-remote origin refs/heads/
+  issue-221` == local HEAD; `gh pr view`: head moved, review
+  state unchanged) recorded in the tick's hand-off. The banner-fix comment rides a `gh pr comment`:
+  the body cannot be rewritten (no `gh pr
+  edit` on the shim — constraint #2210) and the comment
+  carries the `Refs #221` line the checker requires from an `issue-<N>` branch (constraint #2226).
+
+## What is still owed
+
+- **Nothing for #221.** Work items 1–3 are on the branch; review findings 1–4 are fixed (verified by
+  the reviewer at `46a59f1`); the citation drift is fixed. What remains is the reviewer's re-review
+  of the new head and the supervisor's merge decision — both outside a unit's authority.
+
+## Constraints a stranger could break
+
+- The six derived-media citations must stay `D-0033`. `D-0032` is now a real file on this branch
+  (main's #232 merge resolution) — a `D-0032` citation in derived-media code is an active
+  misattribution, not a dangling reference.
+- **Do not request review from a unit.** The issue body's delivery contract says "re-request review
+  after every push", but the factory skill reserves that to the supervisor: the reviewer verbs are
+  refused to a unit (H-0010 — `gh pr edit --add-reviewer` fails looking like success), and the
+  supervisor pokes any open PR whose reviewer list is empty on its own schedule. The skill wins —
+  dispatch says follow it exactly. This push spent no approval: all three existing reviews are
+  COMMENTED and `reviewDecision` stays empty.
+- hermesvicowa's optional note (`sceneGenerationKinds` runs per scene even for pack-less projects;
+  "no action owed") is deliberately left alone: the reviewer scoped it out, the continuity loader
+  shape was reviewed at `46a59f1`, and widening the diff on a delivery tick buys nothing on a
+  non-hot path.
