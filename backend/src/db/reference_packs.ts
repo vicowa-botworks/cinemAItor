@@ -168,7 +168,7 @@ export function getPackAccessible(
   return packPermissionRank(userId, pack) >= PERMISSION_RANK[required] ? pack : undefined;
 }
 
-function slugInUse(slug: string): boolean {
+export function slugInUse(slug: string): boolean {
   const row = getDb().prepare(
     "SELECT 1 AS x FROM reference_packs WHERE unique_slug = ?",
   ).get(slug) as { x: number } | undefined;

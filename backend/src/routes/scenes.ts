@@ -2,6 +2,7 @@ import { Router } from "@oak/oak/router";
 import type { Context } from "@oak/oak";
 import { type AuthedContext, authMiddleware } from "@cinemaItor/middleware/auth.ts";
 import {
+  applyReferencePack,
   bulkCreateScenes,
   createScene,
   createShot,
@@ -25,6 +26,11 @@ import { listReferencesForSource } from "@cinemaItor/db/references.ts";
 import { getPackById, listPackItemDetails } from "@cinemaItor/db/reference_packs.ts";
 import { listPanels, listStoryboards } from "@cinemaItor/db/storyboards.ts";
 import { batchGenerateScene, generateScene } from "@cinemaItor/services/creative_generation.ts";
+import {
+  type ReferenceBundleSnapshotOptions,
+  snapshotSceneReferences,
+  snapshotShotReferences,
+} from "@cinemaItor/services/reference_bundles.ts";
 import { parseReferenceInputs } from "@cinemaItor/services/asset_generation.ts";
 import { refMediaKind } from "@cinemaItor/services/adapters.ts";
 import {
@@ -212,6 +218,25 @@ function optionalStringArray(
   return value as string[];
 }
 
+/** Shared body parsing for the bundle snapshot routes (scene + shot). The
+ * display_name emptiness check and the scope vocabulary live in the service
+ * (single source); the route only enforces the types. */
+function bundleSnapshotOptions(
+  body: Record<string, unknown>,
+): ReferenceBundleSnapshotOptions {
+  const scope = optionalString(body, "scope");
+  if (scope !== undefined && scope !== "project" && scope !== "global") {
+    throw badRequest("scope must be one of: project, global");
+  }
+  const description = body.description === null ? null : optionalString(body, "description");
+  return {
+    display_name: optionalString(body, "display_name") ?? "",
+    unique_slug: optionalString(body, "unique_slug"),
+    scope,
+    description,
+  };
+}
+
 function sceneWithPrompt(userId: number, sceneId: string) {
   const scene = getScene(sceneId, userId);
   if (!scene) throw notFound("Scene not found");
@@ -359,6 +384,35 @@ export const sceneRouter = new Router()
       throw notFound("Shot not found");
     }
     ctx.response.body = { deleted: true };
+  })
+  .post("/api/v1/scenes/:id/bundle", authMiddleware, async (ctx, _next) => {
+    const userId = requireUserId(ctx);
+    const body = await readJsonBody(ctx);
+    const result = snapshotSceneReferences(
+      userId,
+      idParam(ctx, "id"),
+      bundleSnapshotOptions(body),
+    );
+    ctx.response.status = 201;
+    ctx.response.body = result;
+  })
+  .post("/api/v1/scenes/:id/bundle/apply", authMiddleware, async (ctx, _next) => {
+    const userId = requireUserId(ctx);
+    const body = await readJsonBody(ctx);
+    const packId = optionalString(body, "pack_id");
+    if (!packId) throw badRequest("pack_id is required");
+    ctx.response.body = applyReferencePack(userId, idParam(ctx, "id"), packId);
+  })
+  .post("/api/v1/scenes/:id/shots/:shotId/bundle", authMiddleware, async (ctx, _next) => {
+    const userId = requireUserId(ctx);
+    const body = await readJsonBody(ctx);
+    const result = snapshotShotReferences(
+      userId,
+      idParam(ctx, "shotId"),
+      bundleSnapshotOptions(body),
+    );
+    ctx.response.status = 201;
+    ctx.response.body = result;
   })
   .post("/api/v1/scenes/:id/generate", authMiddleware, async (ctx, _next) => {
     const userId = requireUserId(ctx);
@@ -595,6 +649,161 @@ export const openApiOps: Record<string, OperationMeta> = {
         },
       },
       ...errorResponses(401, 404),
+    },
+  },
+  "POST /api/v1/scenes/{id}/bundle": {
+    summary: "Save the scene's resolved references as a bundle (new pack)",
+    description: "Snapshots the scene's effective reference set — the latest " +
+      "scene prompt's @references plus the scene's attached packs, composed " +
+      "exactly as a generation run composes them (D-0011: dedupe, " +
+      "registry-alias priority, role-group order) — into a new named " +
+      "reference pack whose items carry role + alias + position. A role-less " +
+      "composed entry defaults to the generic 'reference' role; colliding " +
+      "aliases get a deterministic -2/-3 suffix. The new pack is " +
+      "project-scoped unless scope=global (D-0008 decision 1).",
+    requestBody: {
+      schema: {
+        type: "object",
+        required: ["display_name"],
+        properties: {
+          display_name: {
+            type: "string",
+            description: "The bundle pack's display name (required)",
+          },
+          unique_slug: {
+            type: "string",
+            description: "Optional; derived from display_name when absent " +
+              "(slugified, collision-suffixed). Must be unique across packs.",
+          },
+          scope: {
+            type: "string",
+            enum: ["project", "global"],
+            description: "Default 'project' — the scene's project owns the " +
+              "bundle; 'global' saves it readable by anyone",
+          },
+          description: { type: ["string", "null"] },
+        },
+      },
+    },
+    responses: {
+      201: {
+        description: "The created bundle pack with its snapshot items",
+        schema: {
+          type: "object",
+          required: ["pack", "items"],
+          properties: {
+            pack: ref("ReferencePack"),
+            items: {
+              type: "array",
+              items: ref("ReferencePackItemDetail"),
+            },
+            warnings: {
+              type: "array",
+              items: { type: "string" },
+              description: "Composition warnings (e.g. a dangling pack item)",
+            },
+          },
+        },
+      },
+      ...errorResponses(400, 401, 404, 409),
+    },
+  },
+  "POST /api/v1/scenes/{id}/shots/{shotId}/bundle": {
+    summary: "Save the shot's effective references as a bundle (new pack)",
+    description: "Same snapshot as POST /scenes/{id}/bundle, over the shot's " +
+      "EFFECTIVE set: the shot's own prompt references + packs when it has " +
+      "them, otherwise the scene's (the generation inheritance rule).",
+    requestBody: {
+      schema: {
+        type: "object",
+        required: ["display_name"],
+        properties: {
+          display_name: { type: "string" },
+          unique_slug: { type: "string" },
+          scope: { type: "string", enum: ["project", "global"] },
+          description: { type: ["string", "null"] },
+        },
+      },
+    },
+    responses: {
+      201: {
+        description: "The created bundle pack with its snapshot items",
+        schema: {
+          type: "object",
+          required: ["pack", "items"],
+          properties: {
+            pack: ref("ReferencePack"),
+            items: {
+              type: "array",
+              items: ref("ReferencePackItemDetail"),
+            },
+            warnings: {
+              type: "array",
+              items: { type: "string" },
+            },
+          },
+        },
+      },
+      ...errorResponses(400, 401, 404, 409),
+    },
+  },
+  "POST /api/v1/scenes/{id}/bundle/apply": {
+    summary: "Bulk-apply a bundle across a scene's shots",
+    description: "Attaches the pack to the scene, then to every shot that " +
+      "carries its own packs (appending the bundle id — a shot's own packs " +
+      "REPLACE the scene's at generation time, so appending is what reaches " +
+      "them). Shots with empty packs are left untouched and inherit the " +
+      "bundle from the scene. Idempotent: an object that already carries the " +
+      "pack is reported 'already', never duplicated. Requires write on the " +
+      "scene and read on the pack.",
+    requestBody: {
+      schema: {
+        type: "object",
+        required: ["pack_id"],
+        properties: {
+          pack_id: {
+            type: "string",
+            description: "The bundle pack to apply (any pack the caller reads)",
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "What the apply did, per object",
+        schema: {
+          type: "object",
+          required: ["scene_id", "pack_id", "scene", "shots", "counts"],
+          properties: {
+            scene_id: { type: "string" },
+            pack_id: { type: "string" },
+            scene: { type: "string", enum: ["attached", "already"] },
+            shots: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["shot_id", "outcome"],
+                properties: {
+                  shot_id: { type: "string" },
+                  outcome: {
+                    type: "string",
+                    enum: ["appended", "already", "inherits"],
+                  },
+                },
+              },
+            },
+            counts: {
+              type: "object",
+              properties: {
+                appended: { type: "integer" },
+                already: { type: "integer" },
+                inherits: { type: "integer" },
+              },
+            },
+          },
+        },
+      },
+      ...errorResponses(400, 401, 404),
     },
   },
   "POST /api/v1/scenes/{id}/generate": {

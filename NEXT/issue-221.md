@@ -178,3 +178,70 @@ a PR whose branch owes unit work is tracked as delivery-factory #159.
   section stands (routes `POST /api/v1/scenes/:id/bundle` + `/bundle/apply`, snapshot sources, role
   defaults, `-2`/`-3` alias collisions, idempotent apply, scene-detail + per-shot UI). The
   do-not-merge banner on PR #228 stands until work item 2 lands.
+
+# 2026-12-22 addendum — work item 2 (bundle snapshot + bulk apply) LANDED; all three work items of #221 complete
+
+Dated addendum; the sections above stand as written. This addendum records what the bundle
+continuation pass landed, so the next stranger does not re-derive the settled design or wonder
+whether work item 2 is still owed.
+
+## What landed
+
+- **Backend snapshot + apply.** `backend/src/services/reference_bundles.ts` (new):
+  `snapshotItemsFromScene` / `snapshotItemsFromShot` read the effective set through
+  `composeGenerationReferences` (alias-priority registry order, dedupe by asset id, the file-less
+  pack-item skip rules — the same composition generation consumes), default a null-role entry to the
+  generic `reference` role, suffix colliding asset aliases `-2`/`-3` (ledger convention), and derive
+  the new pack's slug from the display name; `snapshotSceneBundle` / `snapshotShotBundle` create the
+  pack and return `{pack, items}`. `applyReferencePack` in `backend/src/db/scenes.ts` is the
+  transactional write side: the scene gets the pack appended; a shot with its own packs gets it
+  appended too; a shot with none is left alone (the REPLACEMENT inheritance rule re-derives its
+  effective set from the scene at generation time); existing attachments are never duplicated
+  (idempotent). The audit row (`scene.bundle_apply`, JSON with `added`/`skipped`) is written after
+  the commit, outside the guarded block, per D-0024. Two new exports support the snapshot:
+  `slugInUse` and `getPackAccessible` from `db/reference_packs.ts`.
+- **Routes** (all on `sceneRouter`, scene-scoped, `openApiOps` + schemas registered):
+  `POST /api/v1/scenes/:id/bundle` (`{display_name}` → `{pack, items}`),
+  `POST /api/v1/scenes/:id/bundle/apply` (`{pack_id}` → `{applied, skipped}`), and
+  `POST /api/v1/scenes/:id/shots/:shotId/bundle` (per-shot snapshot). Existence-before-permission
+  throughout (404 for a missing scene/pack, 403 only after it exists — constraint #2086's order).
+- **Derived-slug collisions take underscore suffixes** (`_2`, `_3`, first suffix 2): `SLUG_RE`
+  (`^[a-z0-9][a-z0-9_]{0,63}$`) admits no hyphen, so the alias convention's separator cannot be
+  reused for slugs. Recorded in D-0035 together with the two other open points this pass settled:
+  the snapshot preview renders the SAVED snapshot through `reference-label-map` (post-save review of
+  the authoritative contents — never a client-side re-derivation of the composition, which would be
+  a second source of truth for what D-0021 documents diverging), and the transactional apply lives
+  in the scene repository beside the other scene mutations.
+- **Frontend.** `frontend/src/api.js`: `createBundleFromScene`, `createBundleFromShot`,
+  `applyBundle`. `frontend/src/components/scene-detail.js`: a "Reference bundle" field — name the
+  bundle, **Save scene snapshot** (or **Save shot snapshot** under a shot), and **Apply to shots**
+  with a select over the scene-scope packs (`packNames`, already loaded); the last saved snapshot
+  renders under `<reference-label-map .references=…>` fed from the save response's items.
+- **Tests.** `backend/tests/reference_bundles.test.ts` (10 steps): snapshot shape + role defaults,
+  slug and alias collision suffixes, apply with the inheritance rules (own-pack shots appended,
+  inheriting shots untouched), idempotent re-apply, the post-commit audit row, and the write gate
+  (404 for a scene the caller cannot write). OpenAPI coverage green (every new route has ops and
+  referenced schemas).
+
+## What is still owed
+
+- **Nothing for #221.** Work items 1 (reference_packs schema — merged via PR #226) and 3 (continuity
+  pack findings — `46a59f1`, D-0034) landed earlier; work item 2 landed with this addendum (D-0035).
+  The do-not-merge banner on PR #228 is satisfied by this head: the banner's condition was "until
+  work item 2 is reflected", and it now is. The PR body cannot be rewritten (no `gh pr edit` on the
+  shim — constraint #2210), so the correction rides a `gh pr comment`.
+
+## Constraints a stranger could break
+
+- Snapshot items NEVER carry a null role — the service defaults them to `reference` before the pack
+  is created. The UI preview and any future consumer rely on that; do not "optimise" the default
+  away or add a null-role path.
+- The bundle routes hang off `sceneRouter`, not `referencePackRouter`: they are scene-scoped, and
+  the openapi ops/registry follow the router they mount on. Moving them would need the registry +
+  tests moved with them.
+- The apply audit reuses `db/scenes.ts`'s local `logAudit`, whose `entityType` is scoped to
+  `scene`/`shot`; the action is `scene.bundle_apply`. A different entity type there fails lint, not
+  silently.
+- The snapshot composition is the backend's alone (`composeGenerationReferences`): the frontend
+  preview shows what the save response returned and never recomputes the set client-side (D-0035 —
+  the D-0021 divergence precedent).

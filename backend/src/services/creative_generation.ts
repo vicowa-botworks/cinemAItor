@@ -128,7 +128,10 @@ function safeRole(value: string | null): string | null {
  * each with its stored role. Dangling rows are skipped — the prompt's
  * warnings already surface broken references.
  */
-function promptReferenceInputs(rows: ReferenceRow[]): ResolvedReference[] {
+/** Resolved prompt @reference rows → the composition's ResolvedReference
+ * shape. Exported for the bundle snapshot (issue #221 work item 2), which
+ * composes the same source the generation paths compose. */
+export function promptReferenceInputs(rows: ReferenceRow[]): ResolvedReference[] {
   const inputs: ResolvedReference[] = [];
   for (const row of rows) {
     if (row.status !== "resolved" || !row.asset_id || !row.asset_version_id) {

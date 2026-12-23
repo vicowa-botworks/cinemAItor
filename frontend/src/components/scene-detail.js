@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import "./ref-input.js";
 import "./reference-pack-attach.js";
 import "./reference-pack-select.js";
+import "./reference-label-map.js";
 import { creativeAssetIds, forgetCreativeAssetIds } from "../creative-assets.js";
 import "./audio-dialog.js";
 import "./ai-assist-dialog.js";
@@ -72,6 +73,44 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
       border: 1px solid var(--color-border);
       border-radius: var(--radius);
       color: var(--color-text);
+    }
+
+    .bundle-label {
+      font-size: 11px;
+      color: var(--color-text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 4px;
+    }
+
+    .bundle-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+
+    .bundle-name,
+    .bundle-select {
+      padding: 6px 10px;
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius);
+      color: var(--color-text);
+      font-size: 13px;
+      font-family: inherit;
+    }
+
+    .bundle-name {
+      flex: 1;
+      min-width: 0;
+      max-width: 260px;
+    }
+
+    .bundle-select {
+      flex: 1;
+      min-width: 0;
+      max-width: 320px;
     }
 
     .btn {
@@ -322,6 +361,12 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
     assistTarget: { state: true },
     runPackId: { state: true },
     packNames: { state: true },
+    bundleName: { state: true },
+    bundlePackId: { state: true },
+    bundleBusy: { state: true },
+    bundleMessage: { state: true },
+    bundleError: { state: true },
+    bundlePreview: { state: true },
   };
 
   constructor() {
@@ -346,6 +391,12 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
     this.assistTarget = "scene";
     this.runPackId = "";
     this.packNames = {};
+    this.bundleName = "";
+    this.bundlePackId = "";
+    this.bundleBusy = false;
+    this.bundleMessage = "";
+    this.bundleError = "";
+    this.bundlePreview = [];
     this._sceneId = null;
     this._modelChoice = "";
     this.taskDefaults = {};
@@ -573,6 +624,66 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
                       this.runPackId = e.detail?.packId ?? "";
                     }}></reference-pack-select>
                 </div>
+                <div class="field">
+                  <div class="bundle-label">Bundles</div>
+                  <div class="bundle-row">
+                    <input
+                      class="bundle-name"
+                      type="text"
+                      placeholder="Bundle name"
+                      .value=${this.bundleName}
+                      ?disabled=${this.bundleBusy}
+                      @input=${(e) => (this.bundleName = e.target.value)} />
+                    <button class="btn-small"
+                      ?disabled=${this.bundleBusy || !this.bundleName.trim()}
+                      title=${this.bundleName.trim()
+                        ? `Save the scene's resolved references as a new pack named "${this.bundleName.trim()}"`
+                        : "Enter a bundle name first"}
+                      @click=${() => this._saveSceneBundle()}>
+                      ${this.bundleBusy ? "Working..." : "Save bundle"}
+                    </button>
+                  </div>
+                  <div class="bundle-row">
+                    <select
+                      class="bundle-select"
+                      .value=${this.bundlePackId}
+                      ?disabled=${this.bundleBusy}
+                      @change=${(e) => (this.bundlePackId = e.target.value)}>
+                      <option value="">Select a pack to apply...</option>
+                      ${Object.values(this.packNames ?? {}).map(
+                        (p) =>
+                          html`
+                            <option value=${p.id}>
+                              ${p.display_name} (@${p.unique_slug}${p.project_id
+                                ? ""
+                                : " · global"})
+                            </option>
+                          `,
+                      )}
+                    </select>
+                    <button class="btn-small"
+                      ?disabled=${this.bundleBusy || !this.bundlePackId}
+                      title="Attach the selected pack to this scene and to every shot that carries its own packs; shots without own packs inherit it from the scene"
+                      @click=${() => this._applyBundle()}>
+                      Apply to shots
+                    </button>
+                  </div>
+                  ${this.bundleMessage
+                    ? html`<div class="hint" style="font-size:12px;color:var(--color-text-muted);">
+              ${this.bundleMessage}
+            </div>`
+                    : ""}
+                  ${this.bundleError ? html`<div class="error">${this.bundleError}</div>` : ""}
+                  ${this.bundlePreview.length > 0
+                    ? html`
+                      <div class="bundle-label" style="margin-top:8px;">
+                        Last saved snapshot
+                      </div>
+                      <reference-label-map
+                        .references=${this.bundlePreview}></reference-label-map>
+                    `
+                    : ""}
+                </div>
                 <div class="check-row">
                   <label class="check">
                     <input type="checkbox" .checked=${this._enhancePrefs
@@ -790,6 +901,14 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
               </div>
             </div>
             <div class="shot-actions">
+              <button class="btn-small"
+                ?disabled=${this.bundleBusy || !this.bundleName.trim()}
+                title=${this.bundleName.trim()
+                  ? `Save this shot's effective references (its own prompt + packs, or the scene's when it has none) as a new pack named "${this.bundleName.trim()}"`
+                  : "Enter a bundle name in the scene's Bundles field first"}
+                @click=${() => this._saveShotBundle(shot)}>
+                Save bundle
+              </button>
               <button class="btn-small btn-danger" ?disabled=${this.busy}
                 @click=${() => this._deleteShot(shot)}>
                             Delete shot
@@ -1031,6 +1150,93 @@ export class SceneDetail extends MovieDemoHost(DemoHost(VramGuard(LitElement))) 
       this.packNames = Object.fromEntries(packs.map((p) => [p.id, p]));
     } catch {
       this.packNames = {};
+    }
+  }
+
+  // --- reference bundles (issue #221 work item 2) ---
+  //
+  // Save = snapshot the object's resolved references into a NEW pack (the
+  // scene's or the shot's effective set); it never attaches anything. Apply
+  // = bulk-attach an existing pack across the scene: the scene + shots with
+  // their own packs get it appended, shots without own packs inherit it from
+  // the scene. Both routes are idempotent server-side.
+  //
+  // The saved snapshot renders through reference-label-map (issue #220's
+  // reference-manifest.js label vocabulary) so what was snapshotted is
+  // previewed in the same role labels the rest of the app shows. The backend
+  // composition stays the single source of truth for the contents — the
+  // preview never re-derives them client-side.
+
+  _setBundlePreview(items) {
+    this.bundlePreview = (items ?? []).map((item) => ({
+      asset_id: item.asset_id,
+      role: item.role ?? undefined,
+      alias: item.alias ?? undefined,
+    }));
+  }
+
+  async _saveSceneBundle() {
+    const name = this.bundleName.trim();
+    if (!name || !this.scene) return;
+    this.bundleBusy = true;
+    this.bundleError = "";
+    this.bundleMessage = "";
+    try {
+      const result = await api.createBundleFromScene(this._sceneId, {
+        display_name: name,
+      });
+      this.bundleMessage =
+        `Bundle "${result.pack.display_name}" saved as @${result.pack.unique_slug} ` +
+        `with ${result.items.length} item(s).`;
+      this.bundleName = "";
+      this._setBundlePreview(result.items);
+      await this._loadPackNames();
+    } catch (err) {
+      this.bundleError = err.message || "Could not save the bundle.";
+    } finally {
+      this.bundleBusy = false;
+    }
+  }
+
+  async _saveShotBundle(shot) {
+    const name = this.bundleName.trim();
+    if (!name || !this.scene) return;
+    this.bundleBusy = true;
+    this.bundleError = "";
+    this.bundleMessage = "";
+    try {
+      const result = await api.createBundleFromShot(this._sceneId, shot.id, {
+        display_name: name,
+      });
+      this.bundleMessage = `Bundle "${result.pack.display_name}" saved from this shot as ` +
+        `@${result.pack.unique_slug} with ${result.items.length} item(s).`;
+      this.bundleName = "";
+      this._setBundlePreview(result.items);
+      await this._loadPackNames();
+    } catch (err) {
+      this.bundleError = err.message || "Could not save the bundle.";
+    } finally {
+      this.bundleBusy = false;
+    }
+  }
+
+  async _applyBundle() {
+    if (!this.bundlePackId || !this.scene) return;
+    this.bundleBusy = true;
+    this.bundleError = "";
+    this.bundleMessage = "";
+    try {
+      const result = await api.applyBundle(this._sceneId, this.bundlePackId);
+      const packName = this.packNames?.[result.pack_id]?.display_name ?? result.pack_id;
+      this.bundleMessage = `Applied "${packName}": scene ${result.scene}; ` +
+        `${result.counts.appended} shot(s) appended, ${result.counts.already} already ` +
+        `carried it, ${result.counts.inherits} inherit from the scene.`;
+      // Reload so the attach chips reflect the scene's (and shots') new ids.
+      await this._load();
+    } catch (err) {
+      this.bundleError = err.message || "Could not apply the bundle.";
+    } finally {
+      this.bundleBusy = false;
     }
   }
 
