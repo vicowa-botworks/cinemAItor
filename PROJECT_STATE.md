@@ -407,10 +407,10 @@ The product track follows `MASTER-PLAN.md`.
       task under job seed `bench-<model_id>`, and records one `model_benchmarks` row per task
       (migration 0020) with `duration_ms` / `candidate_count` / `output_bytes` + seed + job id.
       `GET /api/v1/models/:id/benchmarks` returns the latest 20, newest first. Removing a model
-      deletes its benchmark rows (explicit cleanup — SQLite FK enforcement is off). Model Manager
-      gains a per-model Benchmark button + per-task results table (job polled to terminal, then
-      refreshed); 6 new backend test steps (units + API authz/errors/e2e), 1 new frontend API client
-      test step
+      deletes its benchmark rows (explicit cleanup — a double safety: `model_benchmarks.model_id`
+      declares ON DELETE CASCADE, which the enforced FK fires). Model Manager gains a per-model
+      Benchmark button + per-task results table (job polled to terminal, then refreshed); 6 new
+      backend test steps (units + API authz/errors/e2e), 1 new frontend API client test step
 - [x] A/B + version comparison (Workstream 14, completing its exit criterion "compare versions and
       references more effectively"). Two compare surfaces over one shared module
       (`frontend/src/compare.js`): - **Review board candidate A/B**: each candidate card gets an A/B
