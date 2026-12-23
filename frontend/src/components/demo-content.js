@@ -1,9 +1,10 @@
 // Demo mode content (docs/demo.md) — the "The Lighthouse" demo film: a small,
-// fixed set of creative objects (script text, image assets, storyboard panels,
-// shots, a music score) that the demo runners fill into the real pages. Pure
-// data + a model preflight; no DOM, no Lit — unit-tested in
-// frontend/tests/demo-mode.test.js. Step builders that drive the real page
-// components live with each page (see the page demos in docs/demo.md).
+// fixed set of creative objects (script text, image assets, a role-tagged
+// reference pack, storyboard panels, shots, a music score) that the demo
+// runners fill into the real pages. Pure data + a model preflight; no DOM, no
+// Lit — unit-tested in frontend/tests/demo-mode.test.js. Step builders that
+// drive the real page components live with each page (see the page demos in
+// docs/demo.md).
 
 import { autoModelFor, loadModelDefaults } from "../model-defaults.js";
 
@@ -80,6 +81,27 @@ export const DEMO_FILM = {
         "A small wooden fishing boat in rough night seas, waves breaking over the bow, a faint lamp glowing in the cabin, cinematic film still",
     },
   ],
+  // Reference pack (issue #222, refpacks Phase 4): the film's cast and
+  // locations as one reusable, role-tagged set. The movie demo assembles it
+  // on the assets page from the generated images above, attaches it to the
+  // scenes (shots inherit — the plan's inheritance rule), and the clip jobs
+  // carry its role-tagged references: the guided demo's tour of the pack
+  // path. Roles are the canonical REFERENCE_ROLES vocabulary
+  // (backend/src/db/reference_packs.ts); aliases are the script's names for
+  // the subjects — the label manifest keys references on alias-when-present
+  // (D-0008 decision 3), so the roles read as stable labels like
+  // <Character 1> (backend/src/services/reference_compilation.ts).
+  reference_pack: {
+    unique_slug: "lighthouse_cast_locations",
+    display_name: "Lighthouse cast & locations",
+    description:
+      "The demo film's recurring subjects — the keeper, the lighthouse, and the fishing boat — role-tagged so every generation can reference them by role and stable label.",
+    members: [
+      { slug: "keeper", role: "character", alias: "Eamonn" },
+      { slug: "lighthouse", role: "location", alias: "The Lighthouse" },
+      { slug: "boat", role: "item", alias: "The Boat" },
+    ],
+  },
   // Storyboard panels. scene_index is the 1-based index of the scene (from the
   // script above) each panel belongs to; the demo links them after creating
   // both. Prompts use @references to the demo assets.

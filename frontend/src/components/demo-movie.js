@@ -1,9 +1,11 @@
 // The Projects page full-movie demo (docs/demo.md) — a fully-automatic run of
 // the whole CinemAItor pipeline against the real backend API: create the demo
-// project, generate its image assets, build the storyboard + panels, create the
-// scenes + shots, generate the scene clips (image-to-video off the panel
-// previews when an i2v model is enabled, text-to-video otherwise), lay the
-// clips and a generated music score on a timeline, and run a draft render.
+// project, generate its image assets, assemble the cast & locations reference
+// pack, build the storyboard + panels, create the scenes + shots (attaching
+// the pack to the scenes), generate the scene clips (image-to-video off the
+// panel previews when an i2v model is enabled, text-to-video otherwise — the
+// clip jobs carry the pack's role-tagged references), lay the clips and a
+// generated music score on a timeline, and run a draft render.
 //
 // Unlike the page demos (which drive their host's handlers), this builder calls
 // the API directly — its host (project-list) is the page the whole film lives
@@ -176,6 +178,119 @@ function assetStep(asset, assetsOk, modelId) {
         version_id: detail.active_version_id,
       };
       return { done: true, result: s.assets[work.slug] };
+    },
+  };
+}
+
+function packStep(film, assetsOk) {
+  const pack = film.reference_pack;
+  return {
+    id: "movie-pack",
+    stage: "Assets",
+    title: "Assemble the reference pack",
+    async prepare(ctx) {
+      const list = await ctx.api.listReferencePacks();
+      ctx.scratch._packFound = list.find((p) => p.unique_slug === pack.unique_slug) ?? null;
+    },
+    async describe(ctx) {
+      const s = ctx.scratch;
+      if (!assetsOk) {
+        return "No text-to-image model is enabled, so the film's images were skipped — and with them the reference pack.";
+      }
+      const missing = pack.members.filter((m) => !s.assets?.[m.slug]?.asset_id);
+      if (missing.length > 0) {
+        return `The pack needs the film's generated images (${
+          missing.map((m) => m.slug).join(", ")
+        } missing), so the pack step is skipped.`;
+      }
+      if (s._packFound) {
+        return `"${pack.display_name}" already exists — reusing it and adding any members it is missing.`;
+      }
+      const roster = pack.members.map((m) => `${m.alias} (${m.role})`).join(", ");
+      return `Assembling "${pack.display_name}" — the film's cast and locations as one role-tagged pack: ${roster}. Generations that reference it carry the roles on their job, and the model's reference guide reads them as stable labels like <Character 1> or <Location 1>.`;
+    },
+    async execute(ctx) {
+      const s = ctx.scratch;
+      if (!assetsOk) return { kind: "none", skipped: true };
+      const resolved = pack.members.map((m) => ({
+        ...m,
+        asset_id: s.assets?.[m.slug]?.asset_id ?? null,
+      }));
+      if (resolved.some((m) => !m.asset_id)) {
+        return { kind: "none", skipped: true };
+      }
+      try {
+        let packId = s._packFound?.id ?? null;
+        let items = [];
+        if (packId) {
+          const detail = (await ctx.api.getReferencePack(packId)) ?? {};
+          items = detail.items ?? [];
+        } else {
+          // No project_id → a global pack (D-0008 decision 1): readable by
+          // any user, so a re-run on another account still finds it.
+          const created = await ctx.api.createReferencePack({
+            unique_slug: pack.unique_slug,
+            display_name: pack.display_name,
+            description: pack.description,
+          });
+          packId = created.id;
+        }
+        // Idempotent membership: an item already carrying the member's asset
+        // stays; only genuinely missing members are added.
+        const have = new Set(items.map((it) => it.asset_id));
+        let added = 0;
+        for (const m of resolved) {
+          if (have.has(m.asset_id)) continue;
+          await ctx.api.addReferencePackItem(packId, {
+            asset_id: m.asset_id,
+            role: m.role,
+            alias: m.alias,
+          });
+          added += 1;
+        }
+        s.pack = { id: packId, slug: pack.unique_slug, members: resolved.length };
+        return { kind: "none", result: { pack_id: packId, added } };
+      } catch (err) {
+        // A global pack created by another account refuses member writes
+        // (403, mutations are creator-or-admin) and a slug clash is a 409 —
+        // neither should fail the whole demo run; announce and skip, per the
+        // preflight contract.
+        return {
+          kind: "none",
+          skipped: true,
+          result: { error: String(err?.message ?? err) },
+        };
+      }
+    },
+  };
+}
+
+function packAttachStep(film) {
+  return {
+    id: "movie-pack-attach",
+    stage: "Scenes",
+    title: "Attach the pack to the scenes",
+    async prepare(ctx) {
+      // The pack step was skipped (no images / no model) → nothing to attach.
+      ctx.scratch._packOk = Boolean(ctx.scratch.pack?.id);
+    },
+    async describe(ctx) {
+      if (!ctx.scratch._packOk) {
+        return "The reference pack was not built, so there is nothing to attach.";
+      }
+      return `Attaching "${film.reference_pack.display_name}" to all ${film.scenes.length} scenes — the shots inherit it, and each clip's job carries the pack's role-tagged references.`;
+    },
+    async execute(ctx) {
+      const s = ctx.scratch;
+      if (!s._packOk) return { kind: "none", skipped: true };
+      for (const entry of s.scenes) {
+        // Setting the same pack ids again is a no-op on the server, so the
+        // step is safe on a re-run.
+        await ctx.api.updateScene(entry.scene.id, {
+          reference_pack_ids: [s.pack.id],
+        });
+      }
+      return { kind: "none", result: { attached: s.scenes.length } };
     },
   };
 }
@@ -467,7 +582,19 @@ function clipStep(index, film, clipsAnyOk, i2vPossible, modelId) {
       const clip = s.clips[work.index];
       const detail = (await ctx.api.getAsset(clip.asset_id)) ?? {};
       clip.version_id = detail.active_version_id;
-      return { done: true, result: clip };
+      // The pack's role-tagged references on the job (issue #222): the job's
+      // reference_roles map keys each reference by alias-when-present else
+      // slug (D-0008 decision 3) — show what the attachment put on the job.
+      const job = await ctx.api.getJob(work.job_ids[0]);
+      const roles = job?.reference_roles ?? null;
+      if (roles && Object.keys(roles).length > 0) {
+        const roster = Object.entries(roles)
+          .map(([key, role]) => `${key} → ${role}`)
+          .join(", ");
+        const note = `Role-tagged references on the job: ${roster}.`;
+        state.note = state.note ? `${state.note} ${note}` : note;
+      }
+      return { ...state, result: clip };
     },
   };
 }
@@ -819,10 +946,12 @@ export function buildMovieDemoSteps(host, preflight) {
   for (const asset of film.assets) {
     steps.push(assetStep(asset, assetsOk, modelId("assets")));
   }
+  steps.push(packStep(film, assetsOk));
   steps.push(storyboardStep(film, boardName));
   steps.push(panelsStep(film));
   steps.push(panelPreviewsStep(film, assetsOk, modelId("assets")));
   steps.push(scenesStep(film));
+  steps.push(packAttachStep(film));
   steps.push(linkStep(film, i2vPossible));
   for (let i = 0; i < film.scenes.length; i += 1) {
     steps.push(

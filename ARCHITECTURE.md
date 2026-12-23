@@ -109,8 +109,19 @@ app-root (main router)
    │   │   │               generation model pre-selected), "auto-enhance prompt on generate" +
    │   │   │               "auto-apply model skills" checkboxes (persisted; enhance runs before
    │   │   │               queueing via the shared prompt-enhance runner; docs/llm.md))
-  │   └── asset-reference-picker (pick existing image/video/audio assets as generation
+  │   ├── asset-reference-picker (pick existing image/video/audio assets as generation
   │   │                           references, active version by default, max 15)
+  │   ├── reference-pack-picker (lists project + global reference packs; "Use" expands a chosen
+  │   │                           pack into role-tagged chips the host merges into its selection —
+  │   │                           docs/reference_packs.md)
+  │   ├── reference-pack-manager (Reference packs panel on the Assets page: create/edit packs,
+  │   │                           add items with role + alias, reorder, remove, lazy thumbnails)
+  │   ├── reference-pack-attach (attached-pack chips + toggle list, shared by scene-detail
+  │   │                           (scenes + shots) and storyboard-detail (panels); controlled,
+  │   │                           the host persists reference_pack_ids)
+  │   └── reference-pack-select (one-shot pack_id selection for generation surfaces with no
+  │                               picker to expand into — scene/shot generate + batch, panel
+  │                               preview, audio dialog)
   ├── asset-detail (preview, master/proxy switch, metadata, versions/restore/delete,
   │   │              per-version generation Details (prompt/model/seed/settings parsed from the
   │   │              version's provenance metadata),
@@ -265,17 +276,18 @@ app-root (main router)
 │   │            steps drive the host page's own handlers/forms, all state reported via
 │   │            onEvent; an optional `seed` ({ doneIds }) pre-marks steps done and skips them so
 │   │            a run resumes where an earlier (persisted) one left off — see docs/demo.md)
-├── demo-content (the demo film "The Lighthouse" — Fountain script, image assets, storyboard
-│   │             panels with @references, i2v shots, music score, timeline plan — plus
-│   │             demoPreflight (which enabled models cover the film's task types; missing
-│   │             parts are announced and skipped) — unit-tested)
+├── demo-content (the demo film "The Lighthouse" — Fountain script, image assets, a role-tagged
+│   │             reference pack (cast + locations), storyboard panels with @references, i2v shots,
+│   │             music score, timeline plan — plus demoPreflight (which enabled models cover the
+│   │             film's task types; missing parts are announced and skipped) — unit-tested)
 ├── demo-runner (Lit control bar for demo runs: step checklist with progress + narration,
 │   │            scrolling narration log, Continue/Skip/Stop — host-owned open flag following
 │   │            the ai-assist-dialog convention; see docs/demo.md)
 ├── demo-movie (the Projects-page full-movie demo — buildMovieDemoSteps runs the whole pipeline
-│   │           against the API directly (create project → assets → storyboard → scenes/clips →
-│   │           timeline → score → render), fully idempotent by unique_slug; movieDemoStepsForPage
-│   │           slices the step list into a guided page's contiguous stage segment — unit-tested)
+│   │           against the API directly (create project → assets → reference pack → storyboard →
+│   │           scenes/clips → timeline → score → render), fully idempotent by unique_slug;
+│   │           movieDemoStepsForPage slices the step list into a guided page's contiguous stage
+│   │           segment — unit-tested)
 ├── demo-movie-state (guided cross-page movie demo state — pure, DOM-free, unit-tested: the
 │   │                 `cinemaitor:demo:movie` localStorage state (page/doneIds/scratch/startedAt) +
 │   │                 the stage→page/route map; see docs/demo.md)
@@ -550,7 +562,10 @@ server.ts (entry point)
   │   ├── Settings (stored in the settings table, key masked in GET), status,
   │   │   test connection, one-shot chat
   │   ├── Assist: purpose-driven content generation (script write/extend, scene, prompt) with
-  │   │   optional skill guidance — see the `assistant` skill block
+  │   │   optional skill guidance — see the `assistant` skill block; when the request carries
+  │   │   role-tagged references and the model has a seeded reference-guide skill, the request
+  │   │   also carries the deterministic label manifest (services/reference_compilation.ts —
+  │   │   `<Character 1>`/`<Location 1>` taxonomy, docs/reference_packs.md)
   │   ├── Model Copilot (agent): bounded tool-calling loop against the configured
   │   │   LLM (services/llm_agent.ts) — the system prompt carries live context
   │   │   (model/skill registry + detected hardware: RAM/CPU/GPU model, total & free
