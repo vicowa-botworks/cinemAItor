@@ -5,7 +5,13 @@ import { getDb, resetDb } from "../src/db/database.ts";
 import { createProject } from "../src/db/projects.ts";
 import { applyReferencePack, createScene, createShot, listShots } from "../src/db/scenes.ts";
 import { addAlias, createAsset, createAssetVersion } from "../src/db/assets.ts";
-import { addPackItem, createPack } from "../src/db/reference_packs.ts";
+import {
+  addPackItem,
+  createPack,
+  createPackWithItems,
+  listPacks,
+  slugInUse,
+} from "../src/db/reference_packs.ts";
 import { savePromptVersion } from "../src/db/prompt_versions.ts";
 import {
   snapshotSceneReferences,
@@ -456,6 +462,34 @@ describe("reference bundles", () => {
         }),
       AppError,
       "scope must be one of: project, global",
+    );
+  });
+
+  it("the snapshot write is transactional: a mid-loop item failure rolls the whole pack back (D-0037)", () => {
+    // createPackWithItems is the bundle snapshot's write side: pack + items
+    // commit as one unit. A mid-loop failure (an asset the caller cannot
+    // read) must leave no partially populated pack behind — the rollback
+    // contract that makes save symmetric with applyReferencePack.
+    const good = makeAsset(owner, "tx-good");
+    assertThrows(
+      () =>
+        createPackWithItems(
+          { unique_slug: "tx_kit", display_name: "Tx Kit", project_id: projectId },
+          owner,
+          [
+            { asset_id: good.id, role: "reference", alias: "first" },
+            { asset_id: crypto.randomUUID(), role: "reference", alias: "second" },
+          ],
+        ),
+      AppError,
+      "Asset not found",
+    );
+    // The rollback is total: no pack row, the first item rolled back with it,
+    // the slug free again — and the connection clean for the next statement.
+    assertEquals(slugInUse("tx_kit"), false);
+    assertEquals(
+      listPacks(owner).filter((p) => p.unique_slug === "tx_kit").length,
+      0,
     );
   });
 });

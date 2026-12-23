@@ -534,6 +534,37 @@ export function addPackItem(
   return item;
 }
 
+/**
+ * Create a pack and its items as one unit (issue #221 work item 2, the bundle
+ * snapshot's write side; D-0037). A mid-loop failure rolls the whole snapshot
+ * back — no partially populated pack behind a 500 — mirroring the transactional
+ * apply (`applyReferencePack`). The `createPack`/`addPackItem` validations and
+ * audit rows run inside the transaction: on failure they roll back with it (no
+ * phantom audit of a pack that never committed); on success they commit with it.
+ * `COMMIT` is the last throwable statement in the try — the `deletePack` lesson:
+ * a failing statement after COMMIT would hit the catch's ROLLBACK with no
+ * transaction active and raise a phantom error over the real one.
+ */
+export function createPackWithItems(
+  input: ReferencePackInput,
+  userId: number,
+  items: readonly { asset_id: string; role?: unknown; alias?: unknown }[],
+): ReferencePack {
+  const db = getDb();
+  db.exec("BEGIN");
+  try {
+    const pack = createPack(input, userId);
+    for (const item of items) {
+      addPackItem(userId, pack.id, item);
+    }
+    db.exec("COMMIT");
+    return pack;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
 export function removePackItem(userId: number, packId: string, itemId: string): boolean {
   const pack = getPackById(packId);
   if (!pack) throw notFound("Reference pack not found");

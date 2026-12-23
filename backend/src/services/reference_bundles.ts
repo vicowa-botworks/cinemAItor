@@ -1,10 +1,10 @@
 import { creativePromptFor, getScene, getShot } from "../db/scenes.ts";
 import { listReferencesForSource } from "../db/references.ts";
 import {
-  addPackItem,
-  createPack,
+  createPackWithItems,
   listPackItemDetails,
   type ReferencePack,
+  type ReferencePackInput,
   type ReferencePackItemDetail,
   slugInUse,
 } from "../db/reference_packs.ts";
@@ -99,30 +99,33 @@ function resolveSnapshotSlug(
   return derived;
 }
 
-function createSnapshotPack(
-  userId: number,
+/** Validate the snapshot options and build the pack input — no write yet
+ * (D-0037): pack + items go in together inside the repository's transaction,
+ * so an options failure never opens one. */
+function snapshotPackInput(
   options: ReferenceBundleSnapshotOptions,
   projectId: string | null,
-): ReferencePack {
+): ReferencePackInput {
   const displayName = options.display_name?.trim() ?? "";
   if (!displayName) throw badRequest("display_name is required");
   const scope = options.scope ?? "project";
   if (scope !== "project" && scope !== "global") {
     throw badRequest("scope must be one of: project, global");
   }
-  return createPack(
-    {
-      unique_slug: resolveSnapshotSlug(options, displayName),
-      display_name: displayName,
-      description: options.description ?? null,
-      // D-0008 decision 1: project scenes snapshot project-scoped unless the
-      // caller explicitly saves global.
-      project_id: scope === "global" ? null : projectId,
-    },
-    userId,
-  );
+  return {
+    unique_slug: resolveSnapshotSlug(options, displayName),
+    display_name: displayName,
+    description: options.description ?? null,
+    // D-0008 decision 1: project scenes snapshot project-scoped unless the
+    // caller explicitly saves global.
+    project_id: scope === "global" ? null : projectId,
+  };
 }
 
+/** Snapshot from a resolved composition: refuse empty, validate the pack
+ * input, build the item list, then write pack + items in one transaction
+ * (D-0037) — a mid-loop failure rolls the whole snapshot back instead of
+ * leaving a partially populated pack behind. */
 function snapshotFromComposition(
   userId: number,
   composition: { inputs: ComposedReference[]; warnings: string[] },
@@ -132,17 +135,16 @@ function snapshotFromComposition(
   if (composition.inputs.length === 0) {
     throw badRequest("Nothing to snapshot: the object has no resolved references");
   }
-  const pack = createSnapshotPack(userId, options, projectId);
+  const packInput = snapshotPackInput(options, projectId);
   const used = new Set<string>();
-  for (const input of composition.inputs) {
-    addPackItem(userId, pack.id, {
-      asset_id: input.asset_id,
-      // Pack items require a role; a role-less composed entry (a prompt
-      // reference tagged without one) defaults to the generic role.
-      role: input.role ?? "reference",
-      alias: uniqueSnapshotAlias(input.alias, used),
-    });
-  }
+  const items = composition.inputs.map((input) => ({
+    asset_id: input.asset_id,
+    // Pack items require a role; a role-less composed entry (a prompt
+    // reference tagged without one) defaults to the generic role.
+    role: input.role ?? "reference",
+    alias: uniqueSnapshotAlias(input.alias, used),
+  }));
+  const pack = createPackWithItems(packInput, userId, items);
   return {
     pack,
     items: listPackItemDetails(pack.id),
