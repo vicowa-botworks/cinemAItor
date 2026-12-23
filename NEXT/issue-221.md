@@ -188,23 +188,27 @@ whether work item 2 is still owed.
 ## What landed
 
 - **Backend snapshot + apply.** `backend/src/services/reference_bundles.ts` (new):
-  `snapshotItemsFromScene` / `snapshotItemsFromShot` read the effective set through
+  `snapshotSceneReferences` / `snapshotShotReferences` read the effective set through
   `composeGenerationReferences` (alias-priority registry order, dedupe by asset id, the file-less
   pack-item skip rules — the same composition generation consumes), default a null-role entry to the
   generic `reference` role, suffix colliding asset aliases `-2`/`-3` (ledger convention), and derive
-  the new pack's slug from the display name; `snapshotSceneBundle` / `snapshotShotBundle` create the
-  pack and return `{pack, items}`. `applyReferencePack` in `backend/src/db/scenes.ts` is the
-  transactional write side: the scene gets the pack appended; a shot with its own packs gets it
-  appended too; a shot with none is left alone (the REPLACEMENT inheritance rule re-derives its
-  effective set from the scene at generation time); existing attachments are never duplicated
-  (idempotent). The audit row (`scene.bundle_apply`, JSON with `added`/`skipped`) is written after
-  the commit, outside the guarded block, per D-0024. Two new exports support the snapshot:
+  the new pack's slug from the display name; both create the pack and return
+  `{pack, items, warnings}`. `applyReferencePack` in `backend/src/db/scenes.ts` is the transactional
+  write side: the scene gets the pack appended; a shot with its own packs gets it appended too; a
+  shot with none is left alone (the REPLACEMENT inheritance rule re-derives its effective set from
+  the scene at generation time); existing attachments are never duplicated (idempotent). The audit
+  row (`scene.bundle_apply`) is written after the commit, outside the guarded block, per D-0024; its
+  payload is `{pack_id, scene, appended, already, inherits}`. Two new exports support the snapshot:
   `slugInUse` and `getPackAccessible` from `db/reference_packs.ts`.
 - **Routes** (all on `sceneRouter`, scene-scoped, `openApiOps` + schemas registered):
-  `POST /api/v1/scenes/:id/bundle` (`{display_name}` → `{pack, items}`),
-  `POST /api/v1/scenes/:id/bundle/apply` (`{pack_id}` → `{applied, skipped}`), and
+  `POST /api/v1/scenes/:id/bundle` (`{display_name}` → `{pack, items, warnings}`, 201),
+  `POST /api/v1/scenes/:id/bundle/apply` (`{pack_id}` →
+  `{scene_id, pack_id, scene, shots[],
+  counts{appended, already, inherits}}`), and
   `POST /api/v1/scenes/:id/shots/:shotId/bundle` (per-shot snapshot). Existence-before-permission
-  throughout (404 for a missing scene/pack, 403 only after it exists — constraint #2086's order).
+  throughout (a missing scene/shot/pack is a 404 before any rank is considered — constraint #2086's
+  order); every gate failure on this surface answers 404, never a rank leak (the suite pins it,
+  D-0035).
 - **Derived-slug collisions take underscore suffixes** (`_2`, `_3`, first suffix 2): `SLUG_RE`
   (`^[a-z0-9][a-z0-9_]{0,63}$`) admits no hyphen, so the alias convention's separator cannot be
   reused for slugs. Recorded in D-0035 together with the two other open points this pass settled:
@@ -358,3 +362,102 @@ signature. Gate re-run from the repo root: lint, check, `fmt --check`, full `den
   the service's — two copies is exactly the drift the finding reported.
 - The re-read inside `applyReferencePack` is deliberate. Do not "optimize" it by hoisting the reads
   back outside the transaction; the race it closes is the finding.
+
+---
+
+## Dated addendum — 2026-12-22: correction pass on the work-item-2 addendum, the snapshot transaction (D-0037), and the banner re-measured
+
+A continuation pass at head `1e6a586` (PR #228: CI 8/8 green, `reviewDecision` empty — all five
+reviews COMMENTED). The dispatch premise was that this page still declared outstanding unit work;
+the sections above say "Nothing for #221", so the live review thread was read instead — and it owed
+more than this page knew. Three items stood open at this head: the reviewer's residue comment
+(2026-12-23T03:06Z, "Residue of my re-review at head 3180b55") and the fifth review
+(2026-12-23T03:21Z, taken at exactly this head).
+
+### 1. Ledger drift — corrected in place ("should fix", residue comment finding 1)
+
+The work-item-2 addendum above misdescribed the shipped code in four places. Corrected in place; the
+original text stays readable in git history. What was wrong and what the tree says:
+
+- the snapshot exports are `snapshotSceneReferences` / `snapshotShotReferences` (both over
+  `snapshotFromComposition`), not `snapshotItemsFromScene` / `snapshotItemsFromShot` /
+  `snapshotSceneBundle` / `snapshotShotBundle` — zero grep hits for those four names;
+- the snapshot return shape is `{pack, items, warnings}` (the composition's warnings ride along);
+- the apply response is `{scene_id, pack_id, scene, shots[], counts{appended, already, inherits}}`,
+  not `{applied, skipped}`;
+- the `scene.bundle_apply` audit payload is `{pack_id, scene, appended, already, inherits}`, not
+  `added`/`skipped`;
+- and every gate failure on this surface answers **404** — the suite's gate test is titled "404,
+  never a rank leak" and pins viewer→404, missing scene/pack→404, unreadable project pack→404
+  (D-0035) — not "403 only after it exists". The existence-before-permission ordering (#2086)
+  stands: a missing parent is a 404 before any rank is considered.
+
+The "(10 steps)" test count above is left as written: it was true of the D-0035 wave, and the D-0036
+addendum below already supersedes it with the two tests that batch added.
+
+### 2. The snapshot write is now transactional (residue comment finding 3 — D-0037)
+
+`snapshotFromComposition` called `createPack` then N `addPackItem`s with no surrounding transaction:
+a mid-loop failure left a partially populated pack behind a 500. Fixed — `createPackWithItems`
+(`db/reference_packs.ts`) wraps pack + items in one BEGIN/ROLLBACK (`COMMIT` the last throwable
+statement, the `deletePack` lesson; the per-row audit rows commit or roll back with the unit —
+D-0024's after-commit rule governs the caller's operation-level audit row, which
+`applyReferencePack` still writes outside its transaction). The service validates the pack input and
+builds the item list (role default + alias collision suffixes) before the write, so an options
+failure never opens a transaction. A repository-level test pins the rollback: a mid-loop asset
+failure leaves no pack row, frees the slug, and the connection is clean. The reviewer's "make save
+and apply symmetric" ask, taken literally.
+
+### 3. Banner reconciliation — re-measured (fifth review's only observation)
+
+The fifth review conditioned its approval on the PR title/body being reconciled with the completed
+delivery. Re-measured at this head: `gh issue edit 228 --body-file <file>` exits 2 with "gh-abox:
+the issue-edit verb adds one label: pass --add-label" — the shim maps `issue edit` to label-add only
+(constraint #2210, re-confirmed live here; `gh pr edit` is not a verb and `gh api` is read-only on
+this box). A reconciled body was staged for the rewrite, but the rewrite has no route through the
+shim, and the title has no verb either. The artifact-level reconciliation (title + body) is
+therefore a human/web-UI act; the reconciliation text rides the `gh pr comment` posted with this
+tick, and a human with web-UI access can paste it over the banner. Until then the do-not-merge
+banner and the "1/3" title are stale artifacts — all three work items are on the branch and every
+review finding is fixed.
+
+Also recorded from the same residue comment, no action: the local suite's red under deno 2.6.0 is a
+host artifact (CI is 8/8 green at every head; the gate note in the D-0036 addendum).
+
+Marker gaps, recorded honestly: `decision start` fired before the checkpoint, and the decision-end /
+push / pr markers fire at their live boundaries — but this tick's `recon start`, `implement`, and
+`verify` markers were missed: the state was gathered, the code written, and the gate run before the
+marker discipline caught up. A retrospective marker records when it was remembered, not when the
+work happened, so the gap is written here instead.
+
+## What this tick shipped
+
+- `fix(backend)`: `createPackWithItems` + the service rewrite + the rollback test + D-0037.
+- `docs`: the four in-place corrections above + this addendum.
+
+## Gate
+
+Gate at this tree (repo root):
+`deno task lint && deno task check && deno fmt --check && deno task
+test` — green: backend 130
+passed / 0 failed (956 steps), frontend 99 passed / 0 failed (616 steps). ffmpeg is present on this
+host, so the real-engine derivation suite ran (the D-0036 addendum's note). One mid-flight
+correction: the new test's callback was `async` with no `await` (the write is synchronous);
+`require-await` caught it, the keyword came off, gate re-run green.
+
+## What is still owed
+
+- **Re-review + merge**: the reviewer's stated condition (the banner reconciliation above) and the
+  supervisor's merge decision — both outside a unit's authority. Nothing else on this branch is owed
+  by a unit.
+
+## Constraints a stranger could break
+
+- The snapshot write is one transaction (D-0037). Do not hoist `createPack`/`addPackItem` back into
+  the service or open the transaction there — the repository owns it, and the per-row audit rows
+  must roll back with the pack.
+- `snapshotPackInput` validates before the transaction opens. Do not move a validation inside
+  `createPackWithItems`' transaction — an options failure should not open one at all.
+- Every gate failure on the bundle surface answers 404 (the suite pins it). Do not add a 403 path
+  without removing the rank-leak tests — the ledger said "403 only after it exists" once; the tree
+  never did.
