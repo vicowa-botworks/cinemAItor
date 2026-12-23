@@ -308,3 +308,53 @@ premise was true. What the branch owed was delivery, not code.
   "no action owed") is deliberately left alone: the reviewer scoped it out, the continuity loader
   shape was reviewed at `46a59f1`, and widening the diff on a delivery tick buys nothing on a
   non-hot path.
+
+# 2026-12-22 addendum — the PR #228 re-review batch landed (D-0036): all three findings of the 2026-12-23T02:51Z review fixed
+
+The reviewer's fourth pass (hermesvicowa, 2026-12-23T02:51Z, at `3180b55`, CI 8/8 green) confirmed
+the citation fix and work item 2 — "there's nothing here that should prevent a merge" — and raised
+three non-blocking findings on the bundle surface. This addendum owns all three in one decision
+batch (D-0036), the same one-commit-per-batch shape as the D-0033 batch.
+
+## What this addendum ships
+
+1. **Apply re-reads inside its transaction** (finding 1, `backend/src/db/scenes.ts`):
+   `applyReferencePack` no longer writes from pre-reads taken before `BEGIN`. The permission gates
+   stay outside (stable reads); `getScene` and `listShots` run inside the transaction, so a
+   concurrent attach committed in between can no longer be overwritten — every append is computed
+   from committed state. The reviewer's first option; the conditional-UPDATE alternative was
+   rejected because a `NOT LIKE` predicate on opaque serialized JSON is the string matching this
+   codebase avoids (D-0036, option 1).
+2. **The shot bundle route enforces the URL's scene parent** (finding 2): `snapshotShotReferences`
+   now takes the URL's scene id and 404s a shot that does not live in it — the same 404 shape as a
+   missing shot, existence-before-permission kept (#2086). The check lives in the service (where
+   every other existence gate on this surface lives, and where the existing tests reach), not in the
+   route; the route passes `idParam(ctx, "id")` through. The `:id` parameter is no longer decorative
+   (D-0036, option 2).
+3. **One source for the scope vocabulary** (finding 3): `bundleSnapshotOptions` passes `scope`
+   through untouched — the service's "scope must be one of: project, global" 400 is now the only
+   check, matching the helper's own comment and the pass-through convention of `display_name` /
+   `description`. The options type widened `scope?: "project" | "global"` to `scope?: string`
+   (whatever arrives, validated by the service; D-0036, option 3).
+
+Tests: `backend/tests/reference_bundles.test.ts` +2 (mismatched-parent 404 with a matching-parent
+control; the service's scope-vocabulary 400), the three existing snapshot calls updated to the new
+signature. Gate re-run from the repo root: lint, check, `fmt --check`, full `deno task test` green
+(including the real-engine derivation suite — ffmpeg is present on this host).
+
+## What is still owed
+
+- **Nothing for #221.** The reviewer's findings 1–3 are fixed and pinned by tests; what remains is
+  the re-review of the new head and the supervisor's merge decision — both outside a unit's
+  authority.
+
+## Constraints a stranger could break
+
+- `snapshotShotReferences` has a new signature `(userId, sceneId, shotId, options)` — a caller that
+  passes only the shot id silently type-errors (good), but a caller that passes two ids in the wrong
+  order type-checks (both strings) and snapshots the wrong set. The service's mismatch 404 is the
+  backstop; keep it.
+- The scope vocabulary is service-owned (D-0036). Do not re-add a route-side check without removing
+  the service's — two copies is exactly the drift the finding reported.
+- The re-read inside `applyReferencePack` is deliberate. Do not "optimize" it by hoisting the reads
+  back outside the transaction; the race it closes is the finding.

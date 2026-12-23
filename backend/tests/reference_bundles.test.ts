@@ -265,14 +265,14 @@ describe("reference bundles", () => {
     });
 
     // The shot without its own prompt or packs snapshots the scene's set.
-    const inherited = snapshotShotReferences(owner, inheritingShot.id, {
+    const inherited = snapshotShotReferences(owner, scene.id, inheritingShot.id, {
       display_name: "Inherited set",
     });
     assertEquals(inherited.items.map((i) => i.asset_id), [landscape.id, hero.id]);
     assertEquals(inherited.pack.project_id, projectId);
 
     // The shot with its own prompt + packs snapshots only its own set.
-    const own = snapshotShotReferences(owner, ownShot.id, {
+    const own = snapshotShotReferences(owner, scene.id, ownShot.id, {
       display_name: "Own set",
     });
     assertEquals(own.items.map((i) => i.asset_id), [hero.id]);
@@ -293,7 +293,7 @@ describe("reference bundles", () => {
       "Scene not found",
     );
     assertThrows(
-      () => snapshotShotReferences(viewer, shot.id, { display_name: "Sneak" }),
+      () => snapshotShotReferences(viewer, scene.id, shot.id, { display_name: "Sneak" }),
       AppError,
       "Shot not found",
     );
@@ -408,5 +408,54 @@ describe("reference bundles", () => {
     // listShots reflects the append (the UI re-reads through the repository).
     const shots = listShots(scene.id, owner);
     assert(shots.find((s) => s.id === ownShotA.id)?.reference_pack_ids.includes(bundle.id));
+  });
+
+  it("shot snapshot 404s when the URL's scene is not the shot's scene", async () => {
+    const hero = makeAsset(owner, "hero");
+    const sceneA = await createScene(
+      owner,
+      sceneInput(projectId, "Parent A", { prompt: "@hero" }),
+    );
+    const sceneB = await createScene(owner, sceneInput(projectId, "Parent B"));
+    const shotOfA = await createShot(owner, sceneA.id, { shot_order: 1 });
+
+    // The shot exists and the caller can write it, but the URL names scene
+    // B: the parent in the URL is part of the resource's identity, and a
+    // mismatch answers the same 404 shape as a missing shot (existence
+    // before permission — #2086's order).
+    assertThrows(
+      () => snapshotShotReferences(owner, sceneB.id, shotOfA.id, { display_name: "Mismatch" }),
+      AppError,
+      "Shot not found",
+    );
+    // A scene id that does not exist mismatches the same way.
+    assertThrows(
+      () => snapshotShotReferences(owner, "missing-scene", shotOfA.id, { display_name: "x" }),
+      AppError,
+      "Shot not found",
+    );
+    // The matching parent snapshots normally (the shot inherits scene A's set).
+    const ok = snapshotShotReferences(owner, sceneA.id, shotOfA.id, { display_name: "Match" });
+    assertEquals(ok.items.map((i) => i.asset_id), [hero.id]);
+  });
+
+  it("the service owns the scope vocabulary: an invalid scope is the service's 400", async () => {
+    makeAsset(owner, "hero");
+    const scene = await createScene(
+      owner,
+      sceneInput(projectId, "Scoped bad", { prompt: "@hero" }),
+    );
+
+    // The route passes the body's scope string through untouched (D-0036):
+    // the service validates the vocabulary, so the 400 has a single source.
+    assertThrows(
+      () =>
+        snapshotSceneReferences(owner, scene.id, {
+          display_name: "Bad scope",
+          scope: "universe",
+        }),
+      AppError,
+      "scope must be one of: project, global",
+    );
   });
 });

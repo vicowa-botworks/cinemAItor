@@ -224,15 +224,11 @@ function optionalStringArray(
 function bundleSnapshotOptions(
   body: Record<string, unknown>,
 ): ReferenceBundleSnapshotOptions {
-  const scope = optionalString(body, "scope");
-  if (scope !== undefined && scope !== "project" && scope !== "global") {
-    throw badRequest("scope must be one of: project, global");
-  }
   const description = body.description === null ? null : optionalString(body, "description");
   return {
     display_name: optionalString(body, "display_name") ?? "",
     unique_slug: optionalString(body, "unique_slug"),
-    scope,
+    scope: optionalString(body, "scope"),
     description,
   };
 }
@@ -406,8 +402,11 @@ export const sceneRouter = new Router()
   .post("/api/v1/scenes/:id/shots/:shotId/bundle", authMiddleware, async (ctx, _next) => {
     const userId = requireUserId(ctx);
     const body = await readJsonBody(ctx);
+    // The scene id goes through: the service 404s a shot that does not live
+    // in it, so the URL's parent is enforced (D-0036).
     const result = snapshotShotReferences(
       userId,
+      idParam(ctx, "id"),
       idParam(ctx, "shotId"),
       bundleSnapshotOptions(body),
     );

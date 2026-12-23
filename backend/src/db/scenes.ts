@@ -550,13 +550,18 @@ export interface BundleApplyResult {
  *
  * Idempotent: a pack already attached to the scene or a shot is a no-op for
  * that object, reported as "already". The whole write runs in one
- * transaction; the audit row is written after the commit (D-0024).
+ * transaction; the audit row is written after the commit (D-0024). The
+ * reads that feed the writes happen INSIDE the transaction (re-read): a
+ * concurrent attach committed between an earlier read and the commit would
+ * otherwise be overwritten — last-writer-wins on the JSON column (D-0036).
  */
 export function applyReferencePack(
   userId: number,
   sceneId: string,
   packId: string,
 ): BundleApplyResult {
+  // The permission gates run before the transaction and are stable; the rows
+  // that feed the writes are re-read inside it.
   const scene = getScene(sceneId, userId, "write");
   if (!scene) throw notFound("Scene not found");
   const pack = getPackAccessible(packId, userId, "read");
@@ -564,19 +569,19 @@ export function applyReferencePack(
 
   const db = getDb();
   const now = nowIso();
-  const sceneOutcome: BundleApplyResult["scene"] = scene.reference_pack_ids.includes(packId)
-    ? "already"
-    : "attached";
-  const shots = listShots(sceneId, userId);
   const outcomes: BundleApplyShotOutcome[] = [];
+  let sceneOutcome: BundleApplyResult["scene"];
 
   db.exec("BEGIN");
   try {
+    const freshScene = getScene(sceneId, userId, "write");
+    if (!freshScene) throw notFound("Scene not found");
+    sceneOutcome = freshScene.reference_pack_ids.includes(packId) ? "already" : "attached";
     if (sceneOutcome === "attached") {
       (db.prepare(
         "UPDATE scenes SET reference_pack_ids_json = ?, updated_at = ? WHERE id = ?",
       ).run as (...params: unknown[]) => unknown)(
-        JSON.stringify([...scene.reference_pack_ids, packId]),
+        JSON.stringify([...freshScene.reference_pack_ids, packId]),
         now,
         sceneId,
       );
@@ -584,7 +589,7 @@ export function applyReferencePack(
     const updateShot = db.prepare(
       "UPDATE shots SET reference_pack_ids_json = ?, updated_at = ? WHERE id = ?",
     );
-    for (const shot of shots) {
+    for (const shot of listShots(sceneId, userId)) {
       if (shot.reference_pack_ids.length === 0) {
         outcomes.push({ shot_id: shot.id, outcome: "inherits" });
         continue;

@@ -34,8 +34,10 @@ export interface ReferenceBundleSnapshotOptions {
   display_name: string;
   /** Optional; derived from display_name when absent (D-0035). */
   unique_slug?: string;
-  /** "project" (default) or "global" — D-0008 decision 1. */
-  scope?: "project" | "global";
+  /** "project" (default) or "global" — D-0008 decision 1. The service is the
+   * single source for the vocabulary and validates whatever arrives (D-0036):
+   * the route passes the body's string through untouched. */
+  scope?: string;
   description?: string | null;
 }
 
@@ -168,14 +170,19 @@ export function snapshotSceneReferences(
 
 /** Snapshot a shot's effective reference set into a new named pack. The
  * effective set is the shot's own prompt references + packs when it has
- * them, otherwise the scene's (the generation inheritance rule). */
+ * them, otherwise the scene's (the generation inheritance rule). The shot
+ * must live in `sceneId`: the caller's URL names both, and a shot that is
+ * not in the named scene answers the same 404 as a missing shot — the
+ * parent in the URL is part of the resource's identity (D-0036). */
 export function snapshotShotReferences(
   userId: number,
+  sceneId: string,
   shotId: string,
   options: ReferenceBundleSnapshotOptions,
 ): ReferenceBundleSnapshot {
   const shot = getShot(shotId, userId, "write");
   if (!shot) throw notFound("Shot not found");
+  if (shot.scene_id !== sceneId) throw notFound("Shot not found");
   const shotPrompt = creativePromptFor("shot", shotId, userId);
   const scene = getScene(shot.scene_id, userId, "write");
   if (!scene) throw notFound("Scene not found");
