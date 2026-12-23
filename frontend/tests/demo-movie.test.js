@@ -52,6 +52,9 @@ function makeApi(overrides = {}) {
     clipGenerations: [],
     scoreJobs: [],
     renders: [],
+    packs: [],
+    packItems: [],
+    sceneUpdates: [],
   };
   let seq = 0;
   const id = (p) => `${p}-${++seq}`;
@@ -155,6 +158,31 @@ function makeApi(overrides = {}) {
       created.clipGenerations.push({ sceneId, slug, asset_id: asset.id });
       return { job_id: id("sjob"), asset_id: asset.id };
     },
+    async updateScene(sceneId, p) {
+      const scene = created.scenes.find((s) => s.id === sceneId) ?? null;
+      if (scene) Object.assign(scene, p);
+      created.sceneUpdates.push({ sceneId, ...p });
+      return scene;
+    },
+    async listReferencePacks() {
+      return created.packs;
+    },
+    async createReferencePack(p) {
+      const pack = { id: id("pack"), ...p };
+      created.packs.push(pack);
+      return pack;
+    },
+    async getReferencePack(packId) {
+      const pack = created.packs.find((p) => p.id === packId) ?? null;
+      return pack
+        ? { ...pack, items: created.packItems.filter((i) => i.pack_id === packId) }
+        : null;
+    },
+    async addReferencePackItem(packId, p) {
+      const item = { id: id("pkitem"), pack_id: packId, ...p };
+      created.packItems.push(item);
+      return item;
+    },
     async listTimelines() {
       return created.timelines;
     },
@@ -224,10 +252,12 @@ describe("buildMovieDemoSteps", () => {
       "movie-intro",
       "movie-project",
       ...DEMO_FILM.assets.map((a) => `assets-${a.slug}`),
+      "movie-pack",
       "movie-storyboard",
       "movie-panels",
       "movie-panels-preview",
       "movie-scenes",
+      "movie-pack-attach",
       "movie-clips-link",
       ...DEMO_FILM.scenes.map((_, i) => `movie-clip-${i + 1}`),
       "movie-timeline",
@@ -417,6 +447,207 @@ describe("buildMovieDemoSteps", () => {
     assertEquals(ctx.scratch.clips[0].version_id, null);
   });
 
+  it("the pack step assembles the pack from the generated images", async () => {
+    const api = makeApi();
+    const steps = buildMovieDemoSteps({}, makePreflight());
+    const ctx = {
+      host: {},
+      api,
+      scratch: {
+        project: { id: "p1", name: "x" },
+        assets: Object.fromEntries(
+          DEMO_FILM.reference_pack.members.map((m) => [
+            m.slug,
+            { asset_id: `a-${m.slug}`, version_id: `v-${m.slug}` },
+          ]),
+        ),
+      },
+    };
+    const s = step(steps, "movie-pack");
+    await s.prepare(ctx);
+    const work = await s.execute(ctx);
+    assertEquals(work.kind, "none");
+    assertEquals(api.created.packs.length, 1);
+    assertEquals(
+      api.created.packs[0].unique_slug,
+      DEMO_FILM.reference_pack.unique_slug,
+    );
+    assertEquals(
+      api.created.packItems.length,
+      DEMO_FILM.reference_pack.members.length,
+    );
+    // Roles + aliases ride through verbatim (canonical role vocabulary,
+    // per-pack aliases — D-0008 decisions 3/6).
+    DEMO_FILM.reference_pack.members.forEach((m, i) => {
+      const item = api.created.packItems[i];
+      assertEquals(item.role, m.role);
+      assertEquals(item.alias, m.alias);
+      assertEquals(item.asset_id, `a-${m.slug}`);
+    });
+    assertEquals(ctx.scratch.pack.members, DEMO_FILM.reference_pack.members.length);
+    // The narration teaches the feature: stable labels are named at least once.
+    const narration = await s.describe(ctx);
+    assert(narration.includes("<Character 1>"));
+  });
+
+  it("the pack step reuses an existing pack and adds only missing members", async () => {
+    const api = makeApi();
+    // An existing pack that already carries the keeper (a re-run).
+    api.created.packs.push({
+      id: "pack-existing",
+      unique_slug: DEMO_FILM.reference_pack.unique_slug,
+      display_name: DEMO_FILM.reference_pack.display_name,
+    });
+    api.created.packItems.push({
+      id: "item-existing",
+      pack_id: "pack-existing",
+      asset_id: "a-keeper",
+      role: "character",
+      alias: "Eamonn",
+    });
+    const steps = buildMovieDemoSteps({}, makePreflight());
+    const ctx = {
+      host: {},
+      api,
+      scratch: {
+        project: { id: "p1", name: "x" },
+        assets: {
+          keeper: { asset_id: "a-keeper" },
+          lighthouse: { asset_id: "a-lighthouse" },
+          boat: { asset_id: "a-boat" },
+        },
+      },
+    };
+    const s = step(steps, "movie-pack");
+    await s.prepare(ctx);
+    const work = await s.execute(ctx);
+    assertEquals(work.kind, "none");
+    assertEquals(api.created.packs.length, 1, "no new pack created");
+    assertEquals(api.created.packItems.length, 3, "only the two missing members added");
+    assertEquals(ctx.scratch.pack.id, "pack-existing");
+  });
+
+  it("the pack step is skipped when the member images are missing or t2i is off", async () => {
+    // Missing member images (the asset steps were skipped).
+    let api = makeApi();
+    let steps = buildMovieDemoSteps({}, makePreflight());
+    let ctx = { host: {}, api, scratch: { project: { id: "p1" }, assets: {} } };
+    let s = step(steps, "movie-pack");
+    await s.prepare(ctx);
+    let work = await s.execute(ctx);
+    assertEquals(work.kind, "none");
+    assert(work.skipped === true);
+    assertEquals(api.created.packs.length, 0);
+
+    // No text-to-image model at all — the preflight's announce-and-skip.
+    api = makeApi();
+    steps = buildMovieDemoSteps(
+      {},
+      makePreflight({
+        assets: { key: "assets", ok: false, model_id: null, error: "none" },
+      }),
+    );
+    ctx = {
+      host: {},
+      api,
+      scratch: {
+        project: { id: "p1" },
+        assets: {
+          keeper: { asset_id: "a" },
+          lighthouse: { asset_id: "b" },
+          boat: { asset_id: "c" },
+        },
+      },
+    };
+    s = step(steps, "movie-pack");
+    await s.prepare(ctx);
+    work = await s.execute(ctx);
+    assert(work.skipped === true);
+    assertEquals(api.created.packs.length, 0);
+  });
+
+  it("the attach step attaches the pack to every scene, else skips", async () => {
+    // With a pack → every scene gets the pack id.
+    let api = makeApi();
+    let steps = buildMovieDemoSteps({}, makePreflight());
+    let ctx = {
+      host: {},
+      api,
+      scratch: {
+        project: { id: "p1" },
+        pack: { id: "pack-1" },
+        scenes: [
+          { scene: { id: "sc-1" } },
+          { scene: { id: "sc-2" } },
+          { scene: { id: "sc-3" } },
+        ],
+      },
+    };
+    let s = step(steps, "movie-pack-attach");
+    await s.prepare(ctx);
+    let work = await s.execute(ctx);
+    assertEquals(work.kind, "none");
+    assertEquals(api.created.sceneUpdates.length, 3);
+    for (const u of api.created.sceneUpdates) {
+      assertEquals(u.reference_pack_ids, ["pack-1"]);
+    }
+
+    // No pack (its step was skipped) → nothing to attach.
+    api = makeApi();
+    steps = buildMovieDemoSteps({}, makePreflight());
+    ctx = {
+      host: {},
+      api,
+      scratch: { project: { id: "p1" }, scenes: [{ scene: { id: "sc-1" } }] },
+    };
+    s = step(steps, "movie-pack-attach");
+    await s.prepare(ctx);
+    work = await s.execute(ctx);
+    assert(work.skipped === true);
+    assertEquals(api.created.sceneUpdates.length, 0);
+  });
+
+  it("the clip poll narrates the job's role-tagged references", async () => {
+    const api = makeApi({
+      async getJob(jobId) {
+        return {
+          id: jobId,
+          status: "succeeded",
+          progress: 100,
+          // The scene-generate path populated reference_roles from the
+          // attached pack (alias-when-present keys — D-0008 decision 3).
+          reference_roles: { Eamonn: "character", "The Lighthouse": "location" },
+        };
+      },
+    });
+    const sceneId = "f47ac10b58cc4372a5670e02b2c3d479";
+    const steps = buildMovieDemoSteps({}, makePreflight());
+    const ctx = {
+      host: {},
+      api,
+      scratch: {
+        project: { id: "p1", name: "x" },
+        scenes: [
+          {
+            film: { name: "S1", target_duration: 12 },
+            index: 0,
+            scene: { id: sceneId },
+            shot: null,
+          },
+        ],
+      },
+    };
+    const s = step(steps, "movie-clip-1");
+    await s.prepare(ctx);
+    const work = await s.execute(ctx);
+    assertEquals(work.kind, "jobs");
+    const state = await s.poll(ctx, work);
+    assert(state.done === true);
+    assert(typeof state.note === "string");
+    assert(state.note.includes("Eamonn → character"));
+    assert(state.note.includes("The Lighthouse → location"));
+  });
+
   it("the render step skips when no clips are placed, else queues a draft render", async () => {
     const seed = async (withClips) => {
       const api = makeApi();
@@ -502,10 +733,11 @@ describe("movie demo page segmentation", () => {
   it("each page's segment carries only that page's steps", () => {
     const expected = {
       projects: ["movie-intro", "movie-project"],
-      assets: DEMO_FILM.assets.map((a) => `assets-${a.slug}`),
+      assets: [...DEMO_FILM.assets.map((a) => `assets-${a.slug}`), "movie-pack"],
       storyboard: ["movie-storyboard", "movie-panels", "movie-panels-preview"],
       scenes: [
         "movie-scenes",
+        "movie-pack-attach",
         "movie-clips-link",
         ...DEMO_FILM.scenes.map((_, i) => `movie-clip-${i + 1}`),
       ],

@@ -14,10 +14,11 @@ const Host = MovieDemoHost(Base);
 // tests).
 const PAGE_IDS = {
   projects: ["movie-intro", "movie-project"],
-  assets: ["assets-lighthouse", "assets-keeper", "assets-boat"],
+  assets: ["assets-lighthouse", "assets-keeper", "assets-boat", "movie-pack"],
   storyboard: ["movie-storyboard", "movie-panels", "movie-panels-preview"],
   scenes: [
     "movie-scenes",
+    "movie-pack-attach",
     "movie-clips-link",
     "movie-clip-1",
     "movie-clip-2",

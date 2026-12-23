@@ -21,7 +21,7 @@ plus a pause at every step boundary.
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `frontend/src/components/demo-engine.js`      | `DemoRun` — pure, DOM-free, unit-tested. Runs an ordered list of steps in auto/guided mode and reports everything through an `onEvent` callback.                                                                                                         |
 | `frontend/src/components/demo-runner.js`      | `<demo-runner>` — the Lit control bar: step checklist (with progress + narration), a scrolling "what I'm doing and why" log, Continue/Skip/Stop buttons.                                                                                                 |
-| `frontend/src/components/demo-content.js`     | The demo film **"The Lighthouse"** (script, assets, panels, shots, score, timeline plan) plus `demoPreflight` — checks which enabled models cover the film's task types and names the parts that will be skipped.                                        |
+| `frontend/src/components/demo-content.js`     | The demo film **"The Lighthouse"** (script, assets, a role-tagged reference pack, panels, shots, score, timeline plan) plus `demoPreflight` — checks which enabled models cover the film's task types and names the parts that will be skipped.          |
 | `frontend/src/components/demo-movie-state.js` | `localStorage` state + `stage`→`page`/route map for the guided cross-page movie demo: `saveMovieState` / `loadMovieState` / `clearMovieState`, `moviePageForStage`, `routeForMoviePage`, and `nextMoviePage`. Pure, DOM-free (only `localStorage`).      |
 | `frontend/src/components/movie-demo-host.js`  | `MovieDemoHost` mixin — runs the guided movie demo _across_ pages: hosts only the current page's stage segment, auto-navigates to the next page on each boundary, persists progress to `localStorage`, and resumes a stored run when its page is opened. |
 | `frontend/src/components/demo-movie.js`       | `buildMovieDemoSteps` (the full step list, calls the API directly — used by the Projects-page automatic demo) and `movieDemoStepsForPage` (per-page segments for the guided cross-page demo).                                                            |
@@ -127,6 +127,10 @@ demos and, from the Projects page, by the full movie demo:
 - **Script** — a 3-scene Fountain-lite screenplay (DUSK / NIGHT / DAWN) that parses cleanly with
   `parseScript` (see `docs/scripts.md`).
 - **Assets** — three image assets (`lighthouse`, `keeper`, `boat`) with text-to-image prompts.
+- **Reference pack** — the film's cast & locations as one role-tagged pack (`character` / `location`
+  / `item` roles, script aliases like `Eamonn`); the movie demo assembles it from the generated
+  images, attaches it to the scenes, and the clip jobs carry its role-tagged references (see
+  `docs/reference_packs.md`).
 - **Storyboard** — one board, four panels whose prompts use `@lighthouse` / `@keeper` / `@boat`
   references (the text-to-image preview path).
 - **Scenes** — three scenes, one per script scene, with one shot each; the shots use the image-to-
@@ -137,7 +141,11 @@ demos and, from the Projects page, by the full movie demo:
 
 `demoPreflight(api)` probes the model registry for every task type the film needs and reports
 `{ ok, missing: [{ taskType, label }], notes }` — a film part whose model is missing is announced in
-the narration and skipped rather than failing the run.
+the narration and skipped rather than failing the run. The pack step follows the same contract: no
+text-to-image model (or missing member images, or a pack the caller may not write) is announced and
+skipped, never a failed run. Its narration names the stable-label taxonomy (`<Character 1>`,
+`<Location 1>`) once, so the guided demo teaches the reference-pack feature even where no
+reference-guide model is enabled.
 
 ## Entry points
 

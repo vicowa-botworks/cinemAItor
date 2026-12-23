@@ -656,6 +656,21 @@ The product track follows `MASTER-PLAN.md`.
       version" button in edit mode; per-model Profiles editor (two JSON textareas, admin) on the
       model cards. See `docs/generation_profiles.md`; +4 backend test steps (pure helper, model
       round-trip, generate threading + 400)
+- [x] App-native reference packs (issues #218–#222): named, role-tagged reference sets — the film's
+      cast, locations, and props — as first-class entities (`reference_packs` +
+      `reference_pack_items`, migration 0034; global or project-scoped, D-0008), attachable to
+      scenes, shots, and storyboard panels with scene→shot inheritance; every generation path now
+      populates the job's `reference_roles_json` (alias-when-present else slug keys) with
+      deterministic image→video→audio input ordering; a pure label-manifest service
+      (`reference_compilation.ts`) injects the stable `<Character 1>`/`<Location 1>` taxonomy into
+      LLM assist for models carrying a seeded reference guide (manifest injection only — no
+      server-side text rewriting); bundles snapshot a scene's/shot's resolved references into a new
+      pack and bulk-apply a pack across a scene's shots; an advisory derived-media cache
+      (migration 0035) prepares image/video references once — media preparation, honestly not a
+      latent cache — with `derived_media` cache-hit/miss/fallback job events; the continuity report
+      gained pack-coverage findings (cast-no-character, dangling-pack-item, pack-kind-mismatch); and
+      the Lighthouse demo assembles, attaches, and exercises the pack path end-to-end (D-0038).
+      Shipped doc: `docs/reference_packs.md`; design record: `DECISIONS/D-0008.md`
 
 ### Planned (next work packages per MASTER-PLAN.md)
 
@@ -732,3 +747,5 @@ The product track follows `MASTER-PLAN.md`.
   - hosted-ComfyUI docs): Tue Aug 25 2026
 - Generation profiles (draft/production settings per model + quality-profile picker +
   draft→production one-click): Thu Sep 3 2026
+- App-native reference packs (role-tagged reusable sets, label manifest, bundles, derived-media
+  cache, Lighthouse demo pack; `docs/reference_packs.md`): Wed Dec 23 2026

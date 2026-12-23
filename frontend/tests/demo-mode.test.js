@@ -2,6 +2,7 @@ import { describe, it } from "jsr:@std/testing/bdd";
 import { assert, assertEquals, assertThrows } from "jsr:@std/assert";
 import { parseScript } from "../src/script-parse.js";
 import { DemoRun } from "../src/components/demo-engine.js";
+import { buildMovieDemoSteps } from "../src/components/demo-movie.js";
 import {
   DEMO_FILM,
   DEMO_TASKS,
@@ -105,6 +106,46 @@ describe("DEMO_FILM", () => {
       typeof DEMO_FILM.music.prompt === "string" &&
         DEMO_FILM.music.prompt.length > 0,
     );
+  });
+
+  it("the reference pack carries the film's cast and locations with canonical roles", () => {
+    const pack = DEMO_FILM.reference_pack;
+    assert(typeof pack === "object" && pack !== null);
+    // Same slug rules as assets and packs (the backend SLUG_RE).
+    assert(/^[a-z0-9][a-z0-9_]{0,63}$/.test(pack.unique_slug));
+    assert(typeof pack.display_name === "string" && pack.display_name.length > 0);
+    // The canonical REFERENCE_ROLES vocabulary
+    // (backend/src/db/reference_packs.ts), mirrored here so a drift fails
+    // this test instead of the demo at run time.
+    const ROLES = [
+      "subject",
+      "character",
+      "item",
+      "outfit",
+      "location",
+      "style",
+      "reference",
+      "motion",
+      "video",
+      "audio",
+    ];
+    const slugs = new Set(DEMO_FILM.assets.map((a) => a.slug));
+    const aliases = new Set();
+    const roles = new Set();
+    for (const m of pack.members) {
+      assert(slugs.has(m.slug), `member "${m.slug}" is a film asset`);
+      assert(ROLES.includes(m.role), `role "${m.role}" is canonical`);
+      assert(typeof m.alias === "string" && m.alias.length > 0);
+      // Aliases are unique per pack, case-insensitive (D-0008 decision 6).
+      const key = m.alias.toLowerCase();
+      assert(!aliases.has(key), `alias "${m.alias}" is unique in the pack`);
+      aliases.add(key);
+      roles.add(m.role);
+    }
+    // The pack's shape: cast with a character role, locations with a
+    // location role.
+    assert(roles.has("character"), "the pack carries the cast");
+    assert(roles.has("location"), "the pack carries the locations");
   });
 });
 
@@ -377,6 +418,39 @@ describe("DemoRun", () => {
     assertEquals(executed, [], "nothing may execute when every step is seeded");
     assertEquals(run.finished, true);
     assertEquals(run.states.map((s) => s.status), ["done", "done"]);
+  });
+
+  it("a resumed movie run skips the pack steps with the new ids present", async () => {
+    // The pack steps are part of the real pipeline now; a stored run that
+    // already completed them must resume past them (the seed/doneIds
+    // contract the guided movie relies on across page navigations).
+    const steps = buildMovieDemoSteps({}, {
+      ok: true,
+      llm_configured: true,
+      tasks: [],
+    });
+    const packIds = steps.map((s) => s.id).filter((id) => id.startsWith("movie-pack"));
+    assertEquals(packIds, ["movie-pack", "movie-pack-attach"]);
+    // Everything but the final no-op step is seeded done.
+    const doneIds = steps.map((s) => s.id).filter((id) => id !== "movie-done");
+    const run = new DemoRun({
+      steps,
+      mode: "auto",
+      dwellMs: 0,
+      pollMs: 0,
+      sleep: nowait,
+      ctx: { api: {}, host: {}, scratch: {} },
+      seed: { doneIds },
+    });
+    await run.start();
+    for (const id of packIds) {
+      const state = run.states.find((s) => s.id === id);
+      assertEquals(state.status, "done", `${id} is resumed as done`);
+      assertEquals(state.note, "Resumed — already completed");
+    }
+    assertEquals(run.finished, true);
+    // Only the unseeded step executed — the pack steps created nothing.
+    assertEquals(Object.keys(run.results), ["movie-done"]);
   });
 
   it("stops the run when a poll reports a failure, keeping later steps pending", async () => {

@@ -1,11 +1,16 @@
 # refpacks-plan — Reference packs for cinemAItor (research + proposal)
 
-Status: **decided & ticketed, not yet implemented.** Research done 2026-12-20 against the live
+**Shipped** — the system this plan proposed is implemented and documented in
+`docs/reference_packs.md` (issues #218–#222, design record `DECISIONS/D-0008.md`, demo wiring
+`DECISIONS/D-0038.md`). This plan stays as the research record: its §2 evidence map and §6 Mode B
+analysis are the durable research.
+
+Status: **decided, ticketed, and shipped** (2026-12-23). Research done 2026-12-20 against the live
 BExplains RefPacks ecosystem and this repo's current `main` (00abb99). Every app-side claim below
 carries a `file:line` citation so it can be re-verified line by line. The six open questions (§7)
-were decided 2026-12-20 — see `DECISIONS/D-0008.md` — and the work is filed as issues #218–#222
-(§9), which the delivery factory picks up. When this ships it should become
-`docs/reference_packs.md` + an `ARCHITECTURE.md` tree update + `trail build` (issue #222).
+were decided 2026-12-20 — see `DECISIONS/D-0008.md` — and the work was filed as issues #218–#222
+(§9). It shipped 2026-12-23: `docs/reference_packs.md` is the shipped doc, `ARCHITECTURE.md` carries
+the tree entries, and `PROJECT_STATE.md` has the shipped entry (issue #222).
 
 ---
 
