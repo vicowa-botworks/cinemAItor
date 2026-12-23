@@ -18,7 +18,7 @@
  *                             a container their video loader definitely reads.
  *                             A codec pre-check keeps sources whose codecs
  *                             cannot live in MP4 (VP9/AV1, Opus/Vorbis) on the
- *                             source file rather than forcing a remux (D-0032).
+ *                             source file rather than forcing a remux (D-0033).
  *
  * Audio references are not prepared in this phase; the index accepts any
  * future purpose string without a migration.
@@ -47,7 +47,7 @@ import { type AdapterInputRef } from "./adapters.ts";
 import { isFfmpegAvailable } from "./media_proxy.ts";
 
 const DERIVED_TIMEOUT_MS = 120_000;
-// MP4-compatible codec sets (D-0032), conservative by design: a false
+// MP4-compatible codec sets (D-0033), conservative by design: a false
 // negative only costs a cache entry (the advisory contract serves the
 // source), while a false positive would cache a container the video loader
 // may not read. Names as ffmpeg's `-i` stderr prints them, lowercased.
@@ -133,7 +133,7 @@ async function mockDerive(
 }
 
 /**
- * Codecs of `sourcePath` that cannot live in an MP4 container (D-0032), read
+ * Codecs of `sourcePath` that cannot live in an MP4 container (D-0033), read
  * from ffmpeg's `-i` stderr. `ffmpeg -i` with no output file exits non-zero;
  * the stream lines are on stderr either way. A probe failure (unreadable
  * file) yields no codecs and the remux path reports the failure as before.
@@ -182,7 +182,7 @@ async function ffmpegDerive(
 ): Promise<DerivedResult> {
   const config = loadConfig();
   if (purpose.kind === "video") {
-    // D-0032: `-c copy` of VP9/AV1/Opus/Vorbis sources either fails or
+    // D-0033: `-c copy` of VP9/AV1/Opus/Vorbis sources either fails or
     // (measured at 72223e5) produces a container the video loader may not
     // read; the pre-check keeps such sources on the source file instead.
     // The advisory contract already serves the source correctly.

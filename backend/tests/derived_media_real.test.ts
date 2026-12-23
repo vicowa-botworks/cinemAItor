@@ -1,4 +1,4 @@
-// Real-engine coverage for the derived-media cache (issue #221, D-0032):
+// Real-engine coverage for the derived-media cache (issue #221, D-0033):
 // the mock suite pins FFMPEG_PATH to a nonexistent binary, so the production
 // derivation path — the one that runs on any host with ffmpeg — had zero
 // tests (hermesvicowa re-review 2026-12-22T16:00:06Z: the invalid pad
