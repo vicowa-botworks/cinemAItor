@@ -75,6 +75,7 @@ const ALL_TABLES = [
   "smoke_test_runs",
   "reference_packs",
   "reference_pack_items",
+  "derived_media_cache",
 ];
 
 export function resetDb(): void {

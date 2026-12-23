@@ -7,6 +7,12 @@ import { listModels, type Model } from "../db/models.ts";
 import { detectHardware, type HardwareInfo } from "./hardware.ts";
 import { checkModelHealth, type HealthResult } from "./model_health.ts";
 import { sha256File } from "../storage/checksums.ts";
+import { getContentStore } from "../storage/content_store.ts";
+import {
+  countAssetVersionsByHash,
+  deleteAllDerivedMedia,
+  listDerivedMediaForCleanup,
+} from "../db/derived_media.ts";
 
 // ---------------------------------------------------------------------------
 // DIA-001: hardware report
@@ -132,11 +138,12 @@ export interface StorageReport {
 }
 
 // STO-012: what a cache cleanup removed. Only regenerable files (previews,
-// proxies, thumbnails) are ever removed automatically; orphaned media only
-// when explicitly requested.
+// proxies, thumbnails, derived-media cache blobs) are ever removed
+// automatically; orphaned media only when explicitly requested.
 export interface CleanupReport {
   directories: DirUsage[];
   orphaned_media: { files: number; bytes: number };
+  derived_media: { entries: number; files: number; bytes: number };
   total_files: number;
   bytes_freed: number;
 }
@@ -399,6 +406,33 @@ export async function cleanupStorageCache(
     bytesFreed += bytes;
   }
 
+  // Derived-media cache sweep (issue #221, D-0022): every index entry is
+  // regenerable, so the whole index goes. A derived blob file is deleted
+  // only when no asset version references the same content hash — the
+  // derived bytes may be a reused copy of master media, which cleanup never
+  // touches (source media stay untouched).
+  const derivedTargets = listDerivedMediaForCleanup();
+  let derivedEntries = 0;
+  let derivedFiles = 0;
+  let derivedBytes = 0;
+  const store = getContentStore();
+  for (const target of derivedTargets) {
+    derivedEntries += target.entries;
+    if (countAssetVersionsByHash(target.content_hash) > 0) continue;
+    const path = store.resolveExisting(target.content_hash);
+    if (!path) continue;
+    try {
+      derivedBytes += (await Deno.stat(path)).size;
+      await Deno.remove(path);
+      derivedFiles++;
+    } catch {
+      // File vanished mid-sweep; ignore.
+    }
+  }
+  deleteAllDerivedMedia();
+  totalFiles += derivedFiles;
+  bytesFreed += derivedBytes;
+
   let orphanFiles = 0;
   let orphanBytes = 0;
   if (opts.includeOrphanedMedia) {
@@ -425,6 +459,11 @@ export async function cleanupStorageCache(
   return {
     directories,
     orphaned_media: { files: orphanFiles, bytes: orphanBytes },
+    derived_media: {
+      entries: derivedEntries,
+      files: derivedFiles,
+      bytes: derivedBytes,
+    },
     total_files: totalFiles,
     bytes_freed: bytesFreed,
   };

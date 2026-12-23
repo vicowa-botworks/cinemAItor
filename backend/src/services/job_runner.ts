@@ -40,6 +40,7 @@ import { setShotGenerated } from "../db/scenes.ts";
 import { getContentStore } from "../storage/content_store.ts";
 import { type AdapterInputRef, CancelledError, getAdapter, randomSeed } from "./adapters.ts";
 import { generateProxyMedia, PROXY_OUTPUT, proxyKindFor } from "./media_proxy.ts";
+import { prepareDerivedMedia } from "./derived_media.ts";
 import { badRequest, notFound } from "../errors.ts";
 
 export interface JobRunnerOptions {
@@ -354,7 +355,7 @@ export function startJobRunner(options: JobRunnerOptions = {}): JobRunner {
   /** Resolve a job's input asset versions to on-disk master files. */
   async function resolveInputFiles(job: GenerationJob): Promise<AdapterInputRef[]> {
     const refs: AdapterInputRef[] = [];
-    for (const ref of job.input_asset_versions) {
+    for (const [index, ref] of job.input_asset_versions.entries()) {
       const version = getAssetVersionByNumber(ref.asset_id, ref.version_number);
       if (!version || !version.file_path) {
         throw new Error(
@@ -366,12 +367,17 @@ export function startJobRunner(options: JobRunnerOptions = {}): JobRunner {
           `Input file for asset version ${ref.asset_id}#${ref.version_number} is missing from disk`,
         );
       });
-      refs.push({
+      const pushed: AdapterInputRef = {
         ...ref,
         file_path: version.file_path,
         format: version.format,
         mime_type: version.mime_type,
-      });
+      };
+      refs.push(pushed);
+      // Derived-media cache (issue #221, D-0022): prepare the reference
+      // through the cache — advisory, so any cache failure keeps the source
+      // file resolved above and the job proceeds.
+      await prepareDerivedMedia(job, pushed, index, version);
     }
     return refs;
   }

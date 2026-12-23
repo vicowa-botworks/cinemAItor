@@ -61,6 +61,7 @@ describe("migrations", () => {
         "smoke_test_runs",
         "reference_packs",
         "reference_pack_items",
+        "derived_media_cache",
       ]
     ) {
       assert(tables.includes(expected), `expected table ${expected} to exist`);
@@ -106,6 +107,7 @@ describe("migrations", () => {
         "0032_task_type_defaults.sql",
         "0033_smoke_test_runs.sql",
         "0034_reference_packs.sql",
+        "0035_derived_media_cache.sql",
         "0036_delete_path_cascades.sql",
       ]);
       assertEquals(first.skipped, []);
@@ -146,13 +148,14 @@ describe("migrations", () => {
         "0032_task_type_defaults.sql",
         "0033_smoke_test_runs.sql",
         "0034_reference_packs.sql",
+        "0035_derived_media_cache.sql",
         "0036_delete_path_cascades.sql",
       ]);
       assertEquals(
         (db.prepare("SELECT COUNT(*) AS n FROM schema_migrations").get() as {
           n: number;
         }).n,
-        35,
+        36,
       );
     } finally {
       db.close();
@@ -198,6 +201,7 @@ describe("migrations", () => {
       "0032_task_type_defaults.sql",
       "0033_smoke_test_runs.sql",
       "0034_reference_packs.sql",
+      "0035_derived_media_cache.sql",
       "0036_delete_path_cascades.sql",
     ]);
   });

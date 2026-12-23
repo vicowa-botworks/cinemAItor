@@ -15,12 +15,24 @@ export interface ContinuityPanelRow {
   linked_shot_id: string | null;
   prompt_created_at: string | null;
   clip_created_at: string | null;
+  // Pack awareness (issue #221 work item 3), optional — see ContinuitySceneRow.
+  pack_ids?: string[];
 }
 
 export interface ContinuitySceneRow {
   id: string;
   name: string;
   target_duration: number | null;
+  // Pack awareness (issue #221 work item 3). OPTIONAL so a pack-less project
+  // produces a byte-identical report: every pack rule below is gated on the
+  // field being present and non-empty.
+  pack_ids?: string[];
+  /**
+   * Media kinds the scene's generation task consumes (image/video/audio).
+   * Derived by the loader from the scene's non-pack references; when absent
+   * the scene has no generation-task signal and the kind-fit rule skips it.
+   */
+  generation_kinds?: string[];
 }
 
 export interface ContinuityShotRow {
@@ -31,12 +43,30 @@ export interface ContinuityShotRow {
   duration: number | null;
   prompt_created_at: string | null;
   clip_created_at: string | null;
+  // Pack awareness (issue #221 work item 3), optional — see ContinuitySceneRow.
+  pack_ids?: string[];
+}
+
+/** One pack item as the pack-aware rules see it (issue #221 work item 3). */
+export interface ContinuityPackItemRow {
+  asset_id: string;
+  role: string;
+  /** True when the item's asset was deleted (soft-delete) or is gone. */
+  asset_missing: boolean;
+}
+
+export interface ContinuityPackRow {
+  id: string;
+  display_name: string;
+  items: ContinuityPackItemRow[];
 }
 
 export interface ContinuityInput {
   panels: ContinuityPanelRow[];
   scenes: ContinuitySceneRow[];
   shots: ContinuityShotRow[];
+  /** Pack data keyed by pack id; absent in a pack-less project (byte-identical report). */
+  packs?: Record<string, ContinuityPackRow>;
 }
 
 export interface ContinuityIssue {
@@ -79,6 +109,21 @@ export const CONTINUITY_RULES = [
     severity: "info",
     description: "Panel is linked to a scene but not to one of its shots",
   },
+  {
+    id: "cast-no-character",
+    severity: "warning",
+    description: "A shot's reference packs carry no character-role reference",
+  },
+  {
+    id: "dangling-pack-item",
+    severity: "error",
+    description: "Pack item references a deleted or missing asset",
+  },
+  {
+    id: "pack-kind-mismatch",
+    severity: "warning",
+    description: "Attached pack's media kinds do not fit the scene's generation task kinds",
+  },
 ] as const;
 
 const SEVERITY_RANK: Record<ContinuitySeverity, number> = { error: 0, warning: 1, info: 2 };
@@ -107,6 +152,23 @@ function isStale(promptCreatedAt: string | null, clipCreatedAt: string | null): 
   if (!promptCreatedAt || !clipCreatedAt) return false;
   // Both are ISO-8601 UTC strings; lexicographic order is chronological.
   return promptCreatedAt > clipCreatedAt;
+}
+
+/**
+ * Media kind a pack item's role implies (issue #221 work item 3). Mirrors the
+ * adapter's kind routing without duplicating it: the role vocabulary #218
+ * stores maps onto image/video/audio. Roles that name a motion or video are
+ * video; audio is audio; everything else (subject, character, item, outfit,
+ * location, style, reference) is an image reference.
+ */
+const ROLE_VIDEO_KINDS = new Set(["video", "motion"]);
+const ROLE_AUDIO_KINDS = new Set(["audio"]);
+
+function roleMediaKind(role: string): "image" | "video" | "audio" {
+  const normalized = role.trim().toLowerCase();
+  if (ROLE_VIDEO_KINDS.has(normalized)) return "video";
+  if (ROLE_AUDIO_KINDS.has(normalized)) return "audio";
+  return "image";
 }
 
 export function analyzeContinuity(input: ContinuityInput): ContinuityIssue[] {
@@ -259,6 +321,108 @@ export function analyzeContinuity(input: ContinuityInput): ContinuityIssue[] {
         object_label: panelLabel(panel),
         message: `Panel is linked to scene "${scene.name}" but not to one of its shots.`,
       });
+    }
+  }
+
+  // Rules 7-9: pack-aware findings (issue #221 work item 3). Every rule is
+  // gated on `input.packs` being present and the object attaching at least one
+  // pack, so a pack-less project produces a byte-identical report.
+  const packs = input.packs;
+  if (packs) {
+    // Rule 7: a shot whose scene cast has no character-role reference — the
+    // "protagonist changes face" risk RefPacks exists to prevent. The effective
+    // pack set follows the generation inheritance rule (creative_generation.ts):
+    // a shot with its own packs uses them, otherwise it inherits the scene's.
+    for (const shot of shots) {
+      const own = shot.pack_ids ?? [];
+      const scene = sceneById.get(shot.scene_id);
+      const effective = own.length > 0 ? own : (scene?.pack_ids ?? []);
+      if (effective.length === 0) continue;
+      const roles = new Set<string>();
+      for (const packId of effective) {
+        const pack = packs[packId];
+        if (!pack) continue;
+        for (const item of pack.items) roles.add(item.role.trim().toLowerCase());
+      }
+      if (roles.size > 0 && !roles.has("character")) {
+        issues.push({
+          rule: "cast-no-character",
+          severity: "warning",
+          object_type: "shot",
+          object_id: shot.id,
+          object_label: shotLabel(shot, scenes),
+          message: `The shot's reference packs carry no character-role reference — ` +
+            `the protagonist can change face between generations.`,
+        });
+      }
+    }
+
+    // Rule 8: a dangling pack item — the item's asset was deleted or is gone.
+    // Reported on each object that attaches the pack directly (a scene's
+    // inherited dangling item reports once, on the scene).
+    const danglingFor = (
+      objectType: ContinuityIssue["object_type"],
+      objectId: string,
+      label: string,
+      packIds: string[] | undefined,
+    ): void => {
+      for (const packId of packIds ?? []) {
+        const pack = packs[packId];
+        if (!pack) continue;
+        for (const item of pack.items) {
+          if (!item.asset_missing) continue;
+          issues.push({
+            rule: "dangling-pack-item",
+            severity: "error",
+            object_type: objectType,
+            object_id: objectId,
+            object_label: label,
+            message: `Pack "${pack.display_name}" references asset ${item.asset_id}, ` +
+              `which was deleted or is missing.`,
+          });
+        }
+      }
+    };
+    for (const scene of scenes) danglingFor("scene", scene.id, scene.name, scene.pack_ids);
+    for (const shot of shots) {
+      danglingFor("shot", shot.id, shotLabel(shot, scenes), shot.pack_ids);
+    }
+    for (const panel of panels) {
+      danglingFor("panel", panel.id, panelLabel(panel), panel.pack_ids);
+    }
+
+    // Rule 9: a scene attaching a pack whose media kinds do not fit the
+    // scene's generation task kinds — the pack's references have no slot. A
+    // pack fits when any of its role-derived kinds is among the scene's
+    // generation kinds; an audio-only pack on an image-kind scene does not.
+    for (const scene of scenes) {
+      const genKinds = scene.generation_kinds;
+      if (!genKinds || genKinds.length === 0) continue;
+      const genSet = new Set(genKinds);
+      for (const packId of scene.pack_ids ?? []) {
+        const pack = packs[packId];
+        if (!pack || pack.items.length === 0) continue;
+        const packKinds = new Set(pack.items.map((item) => roleMediaKind(item.role)));
+        let fits = false;
+        for (const kind of packKinds) {
+          if (genSet.has(kind)) {
+            fits = true;
+            break;
+          }
+        }
+        if (!fits) {
+          issues.push({
+            rule: "pack-kind-mismatch",
+            severity: "warning",
+            object_type: "scene",
+            object_id: scene.id,
+            object_label: scene.name,
+            message: `Pack "${pack.display_name}" carries ${[...packKinds].sort().join(", ")} ` +
+              `references, which do not fit the scene's generation task kinds ` +
+              `(${[...genSet].sort().join(", ")}).`,
+          });
+        }
+      }
     }
   }
 

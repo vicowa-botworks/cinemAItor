@@ -87,6 +87,30 @@ jobs:
         working-directory: ./backend
         run: deno test --allow-net --allow-env --allow-read --allow-write --allow-ffi --allow-run
 
+  derivation-ffmpeg:
+    name: Derivation (real ffmpeg)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.5
+
+      # The mock suite pins FFMPEG_PATH to a nonexistent binary, so the real
+      # derivation engine — the path production runs — needs its own leg
+      # (hermesvicowa re-review 2026-12-22T16:00:06Z: the invalid pad filter
+      # shipped through the zero-coverage gap). ffmpeg is installed explicitly
+      # so the leg does not depend on what the runner image happens to carry.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Run real-engine derivation tests
+        working-directory: ./backend
+        run: deno test --allow-net --allow-env --allow-read --allow-write --allow-ffi --allow-run tests/derived_media_real.test.ts
+
   test-frontend:
     name: Frontend Tests
     runs-on: ubuntu-latest

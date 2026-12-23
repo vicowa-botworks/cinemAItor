@@ -1287,6 +1287,31 @@ class ApiClient {
     });
   }
 
+  // --- reference bundles (issue #221 work item 2): snapshot a scene's or
+  // shot's resolved references into a new pack, bulk-apply a pack across a
+  // scene's shots. Both snapshot routes answer the created pack + items. ---
+
+  createBundleFromScene(sceneId, data) {
+    return this.request(`/scenes/${encodeURIComponent(sceneId)}/bundle`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  }
+
+  createBundleFromShot(sceneId, shotId, data) {
+    return this.request(
+      `/scenes/${encodeURIComponent(sceneId)}/shots/${encodeURIComponent(shotId)}/bundle`,
+      { method: "POST", body: JSON.stringify(data) },
+    );
+  }
+
+  applyBundle(sceneId, packId) {
+    return this.request(`/scenes/${encodeURIComponent(sceneId)}/bundle/apply`, {
+      method: "POST",
+      body: JSON.stringify({ pack_id: packId }),
+    });
+  }
+
   // --- v1 review ---
 
   listJobCandidates(jobId) {
