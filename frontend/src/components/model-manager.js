@@ -665,6 +665,23 @@ export class ModelManager extends LitElement {
       color: #fbbf24;
     }
 
+    .copilot-dead-end {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 6px;
+      padding: 8px 10px;
+      border: 1px solid rgba(248, 113, 113, 0.6);
+      border-radius: 8px;
+      background: rgba(248, 113, 113, 0.08);
+      font-size: 12px;
+      color: #fca5a5;
+    }
+
+    .copilot-dead-end strong {
+      color: #f87171;
+    }
+
     .copilot-steps {
       display: flex;
       flex-direction: column;
@@ -2091,12 +2108,19 @@ export class ModelManager extends LitElement {
           `,
       );
     const proposals = (turn.proposals ?? []).map((p) => this._renderProposal(p));
+    // Terminal dead-end notice (#238): the backend refuted this reply's
+    // approval claim up to the nudge limit and the turn still ended with no
+    // tool call — say plainly that no card exists, instead of offering a
+    // "Request the proposal" button that restarts the fabrication loop.
+    const deadEnd = turn.role === "assistant" && !turn.synthetic && turn.approval_dead_end
+      ? turn.approval_dead_end
+      : null;
     // "Promise without a proposal": the reply asks the user to approve
     // something, but the turn created no proposals — there is nothing to
     // approve. Offer a nudge that sends the copilot back to create the
     // missing proposal (the backend prompt rule now forbids this, but a
     // dead-ended reply can still reach the UI).
-    const nudge = turn.role === "assistant" &&
+    const nudge = !deadEnd && turn.role === "assistant" &&
       !turn.synthetic &&
       (turn.proposals ?? []).length === 0 &&
       needsProposalNudge(turn.content);
@@ -2110,6 +2134,14 @@ export class ModelManager extends LitElement {
           : null}
         ${steps.length > 0 ? html`<div class="copilot-steps">${steps}</div>` : null}
         ${proposals.length > 0 ? html`<div class="copilot-steps">${proposals}</div>` : null}
+        ${deadEnd
+          ? html`
+            <div class="copilot-dead-end">
+              <strong>No approval card exists.</strong>
+              <span>${deadEnd}</span>
+            </div>
+          `
+          : null}
         ${nudge
           ? html`
             <div class="copilot-nudge">
@@ -2318,6 +2350,9 @@ export class ModelManager extends LitElement {
           content: result.reply,
           steps: result.steps ?? [],
           proposals: result.proposals ?? [],
+          // Terminal dead-end notice (#238): the turn asked for approval but
+          // never produced a card. Rendered in place of the nudge button.
+          approval_dead_end: result.approval_dead_end ?? null,
         },
       ];
       // Settle point (#208): the finished turn is what the saved copy holds.

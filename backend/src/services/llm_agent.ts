@@ -41,10 +41,15 @@ import { mcpCallTool, mcpCatalog, parseQualifiedToolName } from "./mcp.ts";
  * budget is generous enough for an auto-approved fix loop
  * (change -> smoke test -> fix -> smoke test -> benchmark). */
 export const AGENT_MAX_TOOL_ITERATIONS = 16;
-/** Extra LLM iterations granted for the one-shot claim-verification nudge
- * (see claimsProposalReply / verifyApprovalClaim) when a reply asks for
- * approval or promises a proposal that was never created. */
+/** Extra LLM iterations granted for each claim-verification nudge
+ * (see claimsProposalReply / fabricatedProposalCitations / verifyApprovalClaim)
+ * when a reply asks for approval or promises a proposal that was never created. */
 export const AGENT_CLAIM_NUDGE_ITERATIONS = 3;
+/** How many times a single turn may be sent back after a verified approval
+ * claim (#238). The guard used to nudge once and then accept the next
+ * fabrication silently; a reply that still claims a proposal after the final
+ * nudge ends the turn with an explicit `approval_dead_end` instead. */
+export const AGENT_CLAIM_NUDGE_MAX = 3;
 /**
  * Conversation budget for agent requests: the newest 32 messages are the
  * most history sent to the LLM. Longer histories are trimmed (oldest
@@ -1162,6 +1167,14 @@ export interface AgentRunResult {
   truncated: boolean;
   steps: AgentStep[];
   proposals: AgentProposal[];
+  /**
+   * Set when the turn dead-ended on an approval claim (#238): the reply asked
+   * the user to approve something, the claim-verification guard sent the
+   * copilot back up to AGENT_CLAIM_NUDGE_MAX times, and the final reply still
+   * carried no tool call and no proposal. Human-readable explanation for the
+   * UI — the turn must NOT be presented as having a card to request.
+   */
+  approval_dead_end: string | null;
 }
 
 export function validateAgentHistory(raw: unknown): LlmMessage[] {
@@ -1283,7 +1296,7 @@ export async function copilotSystemPrompt(userId: number, isAdmin: boolean): Pro
     "ComfyUI workflows: a comfyui model's default_settings needs its prompt graph as 'workflow'. For a LARGE workflow (tens of KB of JSON), do NOT inline it into the conversation — the user uploads it once via the Model Copilot panel (it becomes a saved workflow, listed by list_workflows) and you reference it by id: set default_settings.workflow_ref to that workflow id (plus 'endpoint'). The stored graph is substituted for 'workflow' at registration/update, so the full JSON never has to pass through the LLM. To inspect a saved workflow's shape (which node carries the text prompt, which the seed), use get_workflow — it returns a compact per-node preview (class_type + input previews), not the full graph. To EDIT a saved workflow (e.g. add the {{prompt}}/{{seed}} placeholders it is missing), do NOT ask the user to edit it externally — use update_workflow with node-level patches: first get_workflow to find the target node ids/inputs (the text node's 'text' input, the sampler's 'seed' input), then update_workflow with patches like [{node_id, input:'text', value:'{{prompt}}'}, {node_id, input:'seed', value:'{{seed}}'}] — each patch creates/overwrites just that one input, so the full graph never passes through you. update_workflow is mutating (approval-gated). A registered model holds a BAKED-IN copy of the graph, so after the patch is applied, re-point the model via update_model with default_settings: {workflow_ref: '<that workflow id>'} to re-bake the updated graph. {{seed}} is always rendered as an INT by the app (numeric seeds pass through; non-numeric ones such as the benchmark seed bench-<model-id> hash deterministically), so INT inputs like noise_seed never reject the app's seeds. Reference slots use '{{input:<i>}}' (the app uploads each reference via /upload/image keeping its extension and substitutes the returned filename); an image-load node still hardcoded to a fixed filename will NOT use the app's references. Slots are TYPED by their loader node's class name — a class containing 'audio' (e.g. LoadAudio, media input 'audio') is an audio slot, one containing 'video' (e.g. VHS_LoadVideo, media input 'video'; its frame and audio outputs can feed a video slot AND a soundtrack slot at once) is a video slot, 'image' or unknown classes are image slots — and job references (images, videos, audio) are routed to slots of their own kind, picker order kept within a kind, so a video reference can never land in an image slot. A job carrying references of a kind the workflow has no slot for, or more of a kind than the workflow has slots for, fails with a clear error naming the kind. Slots are OPTIONAL: when the job has fewer references than the workflow's highest index, the adapter drops the placeholder node(s) and unwires their consumers via the server's /object_info defaults (incl. autogrow-group members like ref_images.ref_image_0), so one workflow can serve 0-N references per kind — wire the placeholder as the ENTIRE value of a single media input (a patch like {node_id, input:'image', value:'{{input:0}}'}), never embedded in a larger string. If the user pastes a large workflow inline, tell them to upload it via the panel instead, then reference it.",
     'GGUF weights (a single .gguf file, e.g. city96-style FLUX/SD3.5/Wan/LTX/HiDream/Qwen quants): diffusers has a native GGUF loader, but it is BACKBONE-ONLY and the backbone must be a DiT/transformer — UNet models (SD 1.5/SDXL) CANNOT be loaded from GGUF in diffusers (4-D conv weights are not representable; third-party SDXL GGUFs store convs as flat 2-D matrices and the loader rejects them — for those models use the full-precision checkpoint or ComfyUI). `Pipeline.from_pretrained("....gguf")` is also NOT supported, and a failure there does NOT mean the GGUF is unsupported; do not conclude \'diffusers has no GGUF support\' from it. Recipe: add `gguf>=0.10`, `accelerate` (and `transformers` for the pipeline classes) to the venv; load the backbone with `backbone = <TransformerClass>.from_single_file(gguf_path, quantization_config=GGUFQuantizationConfig(compute_dtype=...))`, passing `config="<diffusers-format repo>", subfolder="transformer"` explicitly for diffusers-format GGUFs (the shape heuristic misidentifies the base model otherwise); original-layout (city96) files embed their source repo and load without it. Then build the pipeline from the diffusers-format base repo, injecting the backbone, and load the text encoder(s)/VAE/tokenizer(s) as usual (their .safetensors also work via from_single_file). Supported quants: BF16, Q4_0/Q4_1, Q5_0/Q5_1, Q8_0, Q2_K–Q6_K. Weights stay uint8 and dequantize per forward pass, so a quantized model needs far less RAM/VRAM than its full-precision size and runs on CPU. The app sets two env vars on the runner: RUNNER_DEVICE (cpu|cuda — the user\'s explicit device choice from the pre-generation VRAM dialog; honour it when set) and RUNNER_MIN_FREE_VRAM_MB (the model\'s declared VRAM requirement in MB — use it as the auto-fallback threshold when set, else a conservative default). Workstations often share the GPU with other processes (LLM servers, other pipelines): when deciding the device yourself (no RUNNER_DEVICE), check `torch.cuda.mem_get_info()` before moving the pipeline to cuda and fall back to cpu when free VRAM is below the threshold — a .to(`cuda`) on a saturated GPU dies with an OOM mid-move. Once the device is decided, print a flushed machine-readable line `RUNNER_STATUS {"device": "cuda" or "cpu"}` (optionally with free_vram_gib) to stdout — the app forwards it to the job card as a runner.log event, so a multi-hour run tells the user which device it is actually using.',
     "Fixing a model: validate EVERY change (settings, runner script, venv) with run_smoke_test instead of asking the user to run the model and paste the error back — when auto-approval is on the test runs in the same turn, so chain change -> smoke test -> fix -> smoke test; otherwise propose the smoke test and continue once it is approved. On a smoke-test failure, read its error_tail, fix the ROOT CAUSE (wrong path, missing module, bad flag — never a workaround), and smoke-test again. Smoke-test results persist per model: re-read a past run's error with smoke_test_results instead of asking the user to re-run it, and when a queued run (a generation or benchmark job) fails, read the runner's error output with job_errors (job_id for the full event log, model_id for the model's recent jobs) — never ask the user to run the runner and paste the error. 'No such file or directory' for the command means the venv python path in default_settings is wrong (usually a rooted path that should be relative) — fix it with update_model to the exact relative venv_python from install_model_deps; do NOT reinstall the deps, that recreates the same path and does not fix the command. Run a full run_benchmark only once the smoke test passes — benchmarks are slow (hours on CPU) and async: report the job id and check benchmark_results when asked.",
-    "If you ask the user to approve something, you must have called the matching mutating tool in this same turn. Never end a turn asking for approval of a proposal you did not create; if you cannot create the proposal because information is missing, say exactly what is missing instead of asking for approval. Never write 'I've proposed ...' / 'I've created a proposal ...' unless the mutating tool call has actually been made in this turn and returned — describe what you intend to do instead. The proposal card IS the approval request — there is no separate 'ask for approval' step: if you catch yourself writing 'please approve', 'ready for your approval', or 'should I proceed' without having called the mutating tool in this turn, stop and make the call instead. A turn that ends asking for approval while carrying no proposal card leaves the user nothing to click.",
+    "If you ask the user to approve something, you must have called the matching mutating tool in this same turn. Never end a turn asking for approval of a proposal you did not create; if you cannot create the proposal because information is missing, say exactly what is missing instead of asking for approval. Never write 'I've proposed ...' / 'I've created a proposal ...' unless the mutating tool call has actually been made in this turn and returned — describe what you intend to do instead. The proposal card IS the approval request — there is no separate 'ask for approval' step: if you catch yourself writing 'please approve', 'ready for your approval', or 'should I proceed' without having called the mutating tool in this turn, stop and make the call instead. A turn that ends asking for approval while carrying no proposal card leaves the user nothing to click. Never cite a proposal id (e.g. \"Proposal `a11373a3`\") unless you received that id from an actual tool result in this turn — an id that did not come from a tool response does not exist for the user either, and citing a fabricated id is detected and treated as a failed approval claim.",
     "The user approves each proposal AFTER your turn ends — the outcome reaches you as a new message. When it does, continue the plan and propose the next steps; never assume an approval already happened within the current turn. Do not re-propose a pending step with identical arguments — it already awaits the user's decision. But if a pending step is wrong (the user reports an error, or it failed or was rejected), propose the CORRECTED version as a new proposal: a replacement for a broken pending step is expected, not a duplicate. When the user explicitly asks you to create an approval request, call the mutating tool — the pending list below tells you what is already open.",
     pendingSection,
     autoApproveSection,
@@ -1401,6 +1414,105 @@ export function claimsProposalReply(content: string): boolean {
 }
 
 /**
+ * Proposal-id citation extraction (#238). A reply that cites an id-shaped
+ * token — a proposal UUID or an 8-40 char hex run, the shape the UI shows as
+ * a short prefix — inside a proposal/card context, while the turn created no
+ * proposals, is provably fabricating: the only ids the copilot can legitimately
+ * cite are ones it received from an actual tool result this turn or ones that
+ * exist in the live proposal store. The context requirement (proposal/card
+ * vocabulary near the token) keeps incidental hex — model-file checksums, git
+ * SHAs — from being read as citations when they merely sit near approval
+ * words elsewhere in the reply.
+ */
+const PROPOSAL_ID_TOKEN = /\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8,40})\b/gi;
+const PROPOSAL_CONTEXT_PATTERN = /\b(?:proposal|card)\b/i;
+const CITATION_CONTEXT_BEFORE = 60;
+const CITATION_CONTEXT_AFTER = 20;
+
+/**
+ * The fabricated proposal-id citations in `content`: id-shaped tokens in a
+ * proposal context that match no known proposal id (prefix or exact, case-
+ * insensitive — a reply cites the 8-char prefix the UI shows). Empty when the
+ * reply cites no ids or every citation is real.
+ */
+export function fabricatedProposalCitations(content: string, knownIds: string[]): string[] {
+  if (typeof content !== "string" || content.trim() === "") return [];
+  const known = knownIds.filter((id) => typeof id === "string" && id.length >= 8)
+    .map((id) => id.toLowerCase());
+  const fabricated: string[] = [];
+  const seen = new Set<string>();
+  for (const match of content.matchAll(PROPOSAL_ID_TOKEN)) {
+    const token = match[1];
+    const at = match.index ?? 0;
+    const window = content.slice(
+      Math.max(0, at - CITATION_CONTEXT_BEFORE),
+      at + token.length + CITATION_CONTEXT_AFTER,
+    );
+    if (!PROPOSAL_CONTEXT_PATTERN.test(window)) continue;
+    const lower = token.toLowerCase();
+    if (known.some((id) => id.startsWith(lower))) continue;
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      fabricated.push(token);
+    }
+  }
+  return fabricated;
+}
+
+function formatCitedIds(ids: string[]): string {
+  return ids.map((id) => `\`${id}\``).join(", ");
+}
+
+/**
+ * The escalating refutation sent back after a verified approval claim (#238).
+ * Attempt 1 mirrors the original #212 nudge; later attempts (or any attempt
+ * carrying fabricated id citations) say plainly that the cited ids do not
+ * exist and that describing a tool call is not making one. The final allowed
+ * attempt warns about the dead end.
+ */
+export function approvalNudgeMessage(nudgeCount: number, fabricatedIds: string[]): string {
+  const fabricated = fabricatedIds.length > 0
+    ? `The proposal id${fabricatedIds.length > 1 ? "s" : ""} you cited (${
+      formatCitedIds(fabricatedIds)
+    }) ${fabricatedIds.length > 1 ? "do" : "does"} not exist: you made no mutating tool call ` +
+      "this turn, and no proposal from any earlier turn matches " +
+      `${fabricatedIds.length > 1 ? "them" : "it"}. `
+    : "";
+  const attempt = nudgeCount > 1
+    ? `This is attempt ${nudgeCount} of ${AGENT_CLAIM_NUDGE_MAX}. `
+    : "";
+  const terminal = nudgeCount >= AGENT_CLAIM_NUDGE_MAX
+    ? " If you end this turn again without a tool call, it will be closed with an explicit " +
+      "dead-end notice to the user."
+    : "";
+  return "You asked the user to approve something, but no proposal was created this turn — " +
+    "there is nothing for me to approve. " + attempt + fabricated +
+    "Describing a tool call is not making one; only an actual mutating tool call creates a " +
+    "card the user can approve. Call the matching mutating tool now, or state exactly what " +
+    "information is missing that prevents you from creating it." + terminal;
+}
+
+/**
+ * The terminal message for a turn that dead-ended on an approval claim (#238):
+ * the copilot asked for approval, was refuted up to AGENT_CLAIM_NUDGE_MAX
+ * times, and still produced no tool call. Rendered by the UI in place of the
+ * "Request the proposal" nudge button — there is no card to request.
+ */
+export function approvalDeadEndMessage(attempts: number, fabricatedIds: string[]): string {
+  const fabricated = fabricatedIds.length > 0
+    ? ` It cited proposal id${fabricatedIds.length > 1 ? "s" : ""} (${
+      formatCitedIds(fabricatedIds)
+    }) that ${fabricatedIds.length > 1 ? "do" : "does"} not exist.`
+    : "";
+  return "The Model Copilot asked you to approve something but never called the mutating " +
+    `tool — after ${attempts} attempt${attempts === 1 ? "" : "s"}, no approval card exists.` +
+    fabricated +
+    " There is nothing to approve and no card to request; this is not a UI problem. Ask the " +
+    "copilot to make the tool call directly, or switch to a model with reliable tool-calling " +
+    "and start the step again.";
+}
+
+/**
  * Broad lexical gate (#212) for the claim verification: a reply that mentions
  * approval-ish language may be asking the user to approve something even when
  * it uses none of the exact phrasings `CLAIM_PROPOSAL_PATTERNS` matches. The
@@ -1475,7 +1587,8 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRunResult> {
   let iterations = 0;
   let lastHadToolCalls = false;
   let budget = AGENT_MAX_TOOL_ITERATIONS;
-  let claimNudged = false;
+  let claimNudges = 0;
+  let approvalDeadEnd: string | null = null;
 
   /** Execute a tool inline (read-only built-ins + read-only MCP tools). */
   const runToolInline = async (
@@ -1597,32 +1710,42 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRunResult> {
 
     lastHadToolCalls = result.toolCalls.length > 0;
     if (!lastHadToolCalls) {
-      // Claim-verification guard (#212): the reply asks the user to approve
-      // something — or claims a proposal was created — but the turn produced
-      // no proposals: the dead end where the user has nothing to approve and
-      // no approval card to click. Two detection stages: the cheap lexical
-      // claim patterns first; when the reply merely MENTIONS approval
-      // language, one small classification call (verifyApprovalClaim) decides
-      // whether it is a real approval request. Send the copilot back ONCE
-      // with an explicit instruction to make the tool call for real (the
-      // frontend auto-nudge remains as the fallback).
+      // Claim-verification guard (#212, strengthened by #238): the reply asks
+      // the user to approve something — or claims a proposal was created — but
+      // the turn produced no proposals. Detection is layered, cheapest and most
+      // deterministic first: a fabricated proposal-id citation (the reply cites
+      // an id that matches no real proposal — proof, no classifier needed), the
+      // lexical claim patterns, then — when the reply merely MENTIONS approval
+      // language — one small classification call (verifyApprovalClaim). A turn
+      // that pointed at a real card (created this turn, or an already_pending
+      // duplicate) never nudges. Verified claims are sent back with an
+      // escalating refutation up to AGENT_CLAIM_NUDGE_MAX times; a reply that
+      // still fabricates after the final nudge ends the turn with an explicit
+      // dead end instead of a card that does not exist (the frontend renders it
+      // in place of the "Request the proposal" button).
       const content = result.content ?? "";
-      if (!claimNudged && created.length === 0 && content !== "") {
-        const verified = claimsProposalReply(content) ||
+      const hadProposalStep = steps.some((s) => s.proposal_id);
+      if (!hadProposalStep && created.length === 0 && content !== "") {
+        const fabricated = fabricatedProposalCitations(content, [
+          ...created.map((p) => p.id),
+          ...listProposals(opts.userId, opts.isAdmin).map((p) => p.id),
+        ]);
+        const verified = fabricated.length > 0 ||
+          claimsProposalReply(content) ||
           (APPROVAL_LANGUAGE_PATTERN.test(content)
             ? await verifyApprovalClaim(content, opts.model)
             : false);
         if (verified) {
-          claimNudged = true;
-          budget += AGENT_CLAIM_NUDGE_ITERATIONS;
-          messages.push({
-            role: "user",
-            content:
-              "You asked the user to approve something, but no proposal was created this turn — there is nothing for me to approve. " +
-              "Call the matching mutating tool now so the approval request actually exists. " +
-              "If you cannot create it, say exactly what is missing.",
-          });
-          continue;
+          if (claimNudges < AGENT_CLAIM_NUDGE_MAX) {
+            claimNudges++;
+            budget += AGENT_CLAIM_NUDGE_ITERATIONS;
+            messages.push({
+              role: "user",
+              content: approvalNudgeMessage(claimNudges, fabricated),
+            });
+            continue;
+          }
+          approvalDeadEnd = approvalDeadEndMessage(claimNudges, fabricated);
         }
       }
       break;
@@ -1682,5 +1805,13 @@ export async function runAgent(opts: AgentRunOptions): Promise<AgentRunResult> {
     reply = reply ? `${reply}\n\n${note}` : note;
   }
 
-  return { reply, model, iterations, truncated, steps, proposals: created };
+  return {
+    reply,
+    model,
+    iterations,
+    truncated,
+    steps,
+    proposals: created,
+    approval_dead_end: approvalDeadEnd,
+  };
 }
