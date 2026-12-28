@@ -596,11 +596,19 @@ server.ts (entry point)
     │   │   Guard rails: proposals dedupe per conversation (same tool + identical args while
     │   │   pending → the existing proposal is returned, `duplicate` step), and a reply that
     │   │   asks for approval ("please approve…", "ready for your approval") or claims a
-    │   │   proposal ("I've proposed…") while creating none triggers one in-loop verification
-    │   │   nudge so the tool call actually happens — a cheap claim-pattern check first, then
-    │   │   a broad lexical gate + one small LLM classification (verifyApprovalClaim) for
-    │   │   approval-mentioning phrasing (docs/llm.md; the frontend's "Request the proposal"
-    │   │   button with its broader phrase list is the second safety net).
+    │   │   proposal ("I've proposed…") while creating none triggers in-loop verification
+    │   │   nudges so the tool call actually happens — layered, cheapest first: a
+    │   │   deterministic fabricated-proposal-id check (an id cited in a zero-proposal turn
+    │   │   that matches no real proposal is proof of fabrication, no classifier needed),
+    │   │   then a cheap claim-pattern check, then a broad lexical gate + one small LLM
+    │   │   classification (verifyApprovalClaim) for approval-mentioning phrasing (#212;
+    │   │   D-0039). Verified claims are refuted with escalating nudges (up to 3 per turn,
+    │   │   naming the fabricated ids); a reply that still fabricates after the final nudge
+    │   │   ends the turn with `approval_dead_end` — the UI renders a terminal "no approval
+    │   │   card exists" warning instead of the "Request the proposal" button, breaking the
+    │   │   button→fabricate loop (docs/llm.md; the frontend's "Request the proposal"
+    │   │   button with its broader phrase list is the second safety net for non-dead-ended
+    │   │   replies).
     │   │   Conversation logging: `conversation_id` on the agent request (or on a proposal
    │   │   via its origin turn) persists the exchange to the llm_conversations/llm_messages
    │   │   tables (db/llm_conversations.ts, migration 0025) — user/assistant rows with

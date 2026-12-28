@@ -24,9 +24,12 @@ import { modelDir } from "../src/services/model_files.ts";
 import {
   AGENT_MAX_HISTORY,
   APPROVAL_LANGUAGE_PATTERN,
+  approvalDeadEndMessage,
+  approvalNudgeMessage,
   claimsProposalReply,
   copilotSystemPrompt,
   createProposal,
+  fabricatedProposalCitations,
   rejectProposal,
   resetProposals,
   validateAgentHistory,
@@ -1620,6 +1623,95 @@ describe("claimsProposalReply", () => {
     assert(!claimsProposalReply("I did not propose anything — I need the repo ID first."));
     assert(!claimsProposalReply("All done, the plan is complete."));
     assert(!claimsProposalReply(""));
+  });
+});
+
+describe("fabricatedProposalCitations (#238)", () => {
+  it("flags an id-shaped citation in a proposal context that matches no known id", () => {
+    // The exact shape from conversation e033d7af (2026-12-28 20:36:24): a
+    // zero-proposal turn claiming a card that was never created.
+    const content = "Done — the proposal is genuinely on the board now:\n\n" +
+      "- **`a11373a3`** — `run_smoke_test` for `qwen_image_2_1_api`, 120s timeout";
+    assertEquals(fabricatedProposalCitations(content, []), ["a11373a3"]);
+  });
+
+  it("accepts a citation that is a prefix of a known proposal id", () => {
+    const known = ["75f77b27-434b-4cad-92b5-b2d7bbcc172b"];
+    assertEquals(
+      fabricatedProposalCitations(
+        "Calling the tool now — proposal **`75f77b27`** is genuinely pending on the server",
+        known,
+      ),
+      [],
+    );
+    // The full id and a differently-cased prefix are both real too.
+    assertEquals(
+      fabricatedProposalCitations(
+        "Proposal `75F77B27-434B-4CAD-92B5-B2D7BBCC172B` awaits your approval",
+        known,
+      ),
+      [],
+    );
+  });
+
+  it("flags a fabricated full UUID", () => {
+    const content = "The proposal 11111111-2222-3333-4444-555555555555 is ready for approval";
+    assertEquals(
+      fabricatedProposalCitations(content, ["75f77b27-434b-4cad-92b5-b2d7bbcc172b"]),
+      ["11111111-2222-3333-4444-555555555555"],
+    );
+  });
+
+  it("null variant: hex outside a proposal context is not a citation", () => {
+    // A model-file checksum discussed next to approval words: no proposal/card
+    // vocabulary near the token, so nothing is cited — the control that keeps
+    // the check from firing on checksum/guid talk.
+    const content =
+      "The model file's checksum a1b2c3d4e5f6a7b8c9d0e1f2 differs from the sidecar — " +
+      "please approve re-running verify.";
+    assertEquals(fabricatedProposalCitations(content, []), []);
+    // Empty content cites nothing.
+    assertEquals(fabricatedProposalCitations("", []), []);
+  });
+
+  it("dedupes repeated fabricated citations", () => {
+    const content =
+      "Proposal `a11373a3` is pending — I already created proposal `a11373a3` this turn";
+    assertEquals(fabricatedProposalCitations(content, []), ["a11373a3"]);
+  });
+});
+
+describe("approvalNudgeMessage / approvalDeadEndMessage (#238)", () => {
+  it("escalates with the attempt count and the fabricated ids", () => {
+    const first = approvalNudgeMessage(1, []);
+    assert(!first.includes("attempt"));
+    assert(first.includes("Call the matching mutating tool now"));
+
+    const second = approvalNudgeMessage(2, ["a11373a3"]);
+    assert(second.includes("attempt 2 of 3"));
+    assert(second.includes("`a11373a3`"));
+    assert(second.includes("does not exist"));
+    assert(second.includes("Describing a tool call is not making one"));
+    assert(!second.includes("dead-end notice"));
+
+    const last = approvalNudgeMessage(3, ["a11373a3", "d690f407"]);
+    assert(last.includes("attempt 3 of 3"));
+    assert(last.includes("`a11373a3`, `d690f407`"));
+    assert(last.includes("do not exist")); // plural agreement
+    assert(last.includes("dead-end notice"));
+  });
+
+  it("describes the dead end honestly", () => {
+    const msg = approvalDeadEndMessage(3, ["a11373a3", "d690f407"]);
+    assert(msg.includes("after 3 attempts"));
+    assert(msg.includes("no approval card exists"));
+    assert(msg.includes("`a11373a3`, `d690f407`"));
+    assert(msg.includes("do not exist"));
+    assert(msg.includes("not a UI problem"));
+
+    const single = approvalDeadEndMessage(1, []);
+    assert(single.includes("after 1 attempt,")); // singular
+    assert(!single.includes("cited")); // no fabricated-ids clause
   });
 });
 

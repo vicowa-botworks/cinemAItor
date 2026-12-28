@@ -645,6 +645,7 @@ async function handleAgent(ctx: Context): Promise<void> {
     truncated: result.truncated,
     steps: result.steps,
     proposals: result.proposals,
+    approval_dead_end: result.approval_dead_end,
   };
 }
 
@@ -1026,7 +1027,15 @@ export const openApiOps: Record<string, OperationMeta> = {
         description: "The copilot reply + tool steps + any proposals created",
         schema: {
           type: "object",
-          required: ["reply", "model", "iterations", "truncated", "steps", "proposals"],
+          required: [
+            "reply",
+            "model",
+            "iterations",
+            "truncated",
+            "steps",
+            "proposals",
+            "approval_dead_end",
+          ],
           properties: {
             reply: { type: "string" },
             model: { type: "string" },
@@ -1047,6 +1056,13 @@ export const openApiOps: Record<string, OperationMeta> = {
               },
             },
             proposals: { type: "array", items: ref("LlmProposal") },
+            approval_dead_end: {
+              type: ["string", "null"],
+              description: "Set when the turn dead-ended on an approval claim: the reply asked " +
+                "the user to approve something, the claim-verification guard refuted it up to " +
+                "the nudge limit, and the final reply still carried no tool call and no proposal. " +
+                "Human-readable explanation — the turn has no approval card to request.",
+            },
           },
         },
       },
