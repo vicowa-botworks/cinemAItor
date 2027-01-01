@@ -228,6 +228,21 @@ describe("storyboards and scenes api", () => {
         ]);
         assertEquals(job.status, "succeeded");
 
+        // #245: the job carries the storyboard's project_id, and the
+        // project-filtered job listing (the demo reset's discovery path,
+        // `GET /jobs?project_id=`) includes it — so the global preview
+        // asset the job produced is discoverable on reset.
+        assertEquals(job.project_id, projectId);
+        const listed = await req(
+          "GET",
+          `/api/v1/jobs?project_id=${projectId}`,
+          undefined,
+          ownerToken,
+        );
+        assertEquals(listed.status, 200);
+        const listedJobs = listed.json as { id: string }[];
+        assert(listedJobs.some((j) => j.id === genBody.job_id));
+
         const fresh = await req(
           "GET",
           `/api/v1/storyboards/${boardId}`,
