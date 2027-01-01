@@ -2,7 +2,8 @@
 
 ## What this branch shipped
 
-- PR for issue #242 from branch `issue-242` (head `33612df` at hand-off; cut from `origin/main` @
+- PR #249 (https://github.com/vicowa-botworks/cinemAItor/pull/249) for issue #242 from branch
+  `issue-242` (head `33612df` fix + `844431a` hand-off page at first push; cut from `origin/main` @
   `11e89ab`, the #240 merge; main has since advanced to `47f22f0` via PR #248 with no file overlap).
   Checkpoint: `db3ea5d`. Decision: D-0042 (`DECISIONS/D-0042.md`, committed with the fix under a
   `Decision:` trailer).
@@ -38,11 +39,12 @@
     zero-requirement count); replacing the formatter body with `String(warning)` fails 4 of the 5
     formatter cases (the string-passthrough case survives, correctly — `String()` leaves a string
     unchanged).
-- Review: the standing workflow (project rule #6) asks the `workers` team via
-  `abox pr-request-review` after PR creation and verifies with `abox pr-review-requests`; the
-  factory skill leaves the ask to the supervisor's poke either way (the poke stays quiet when a
-  reviewer already holds the request). This unit makes the ask right after PR creation and records
-  the verified read-back below once it lands.
+- Review: asked via `abox pr-request-review` (`kind=team_reviewers`, `name=workers`) right after PR
+  creation, per the standing workflow (project rule #6); verified with `abox pr-review-requests` at
+  head `844431a`: `teams: [workers (id 19038850)]`, `users: []`. The factory skill leaves the ask to
+  the supervisor either way; the supervisor's poke stays quiet while a team holds the request. This
+  page's docs-only update pushes after the ask; a pending team request survives a push (only
+  submitted reviews are dismissed) — re-verified after that push.
 
 ## What is still owed
 
