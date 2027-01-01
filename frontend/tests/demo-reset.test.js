@@ -36,10 +36,21 @@ function makeApi(state = {}) {
       return s.projects;
     },
     async listAssets(filter = {}) {
+      let rows = s.assets;
       if (filter.project_id) {
-        return s.assets.filter((a) => a.project_id === filter.project_id);
+        rows = rows.filter((a) => a.project_id === filter.project_id);
       }
-      return s.assets;
+      if (filter.q) {
+        // The backend's `q` is a LIKE search over slug, display name and
+        // description; the substring form covers what resetDemoData relies on.
+        rows = rows.filter(
+          (a) =>
+            (a.unique_slug ?? "").includes(filter.q) ||
+            (a.display_name ?? "").includes(filter.q) ||
+            (a.description ?? "").includes(filter.q),
+        );
+      }
+      return rows;
     },
     async listJobs(filter = {}) {
       if (filter.project_id) {
@@ -199,6 +210,68 @@ describe("resetDemoData", () => {
     assert(!deletedIds.includes("asset-other-job"));
     assert(deletedIds.includes("asset-mine"));
     assert(deletedIds.includes("asset-from-job"));
+  });
+
+  it("deletes panel-preview assets by slug even when their jobs carry no project_id (#245)", async () => {
+    const pid = "proj-demo";
+    const panelId = "3a498301-2b6c-4d5e-8f70-112233445566";
+    const previewId = "asset-panel-preview";
+    const api = makeApi({
+      projects: [demoProjectRow(pid)],
+      // A GLOBAL preview asset: reachable only through the slug leg.
+      assets: [
+        {
+          id: previewId,
+          project_id: null,
+          unique_slug: `panel_${panelId.slice(0, 8)}`,
+        },
+      ],
+      // A legacy panel-preview job (created before the project_id stamp):
+      // invisible to the project's job filter — what the slug leg catches.
+      jobs: [
+        {
+          id: "job-legacy",
+          project_id: null,
+          asset_id: previewId,
+          storyboard_panel_id: panelId,
+        },
+      ],
+      storyboards: [{ id: "board-1", project_id: pid }],
+      panelsByBoard: new Map([["board-1", [{ id: panelId }]]]),
+    });
+    const result = await resetDemoData(api);
+    assertEquals(result.errors, []);
+    const assetDeletes = api.deleted.filter((d) => d[0] === "deleteAsset");
+    assertEquals(assetDeletes.map((d) => d[1]), [previewId]);
+  });
+
+  it("matches panel-preview slugs exactly — other panels' previews stay (#245)", async () => {
+    const pid = "proj-demo";
+    const demoPanelId = "aaaaaaaa-1111-2222-3333-444444444444";
+    const otherPanelId = "bbbbbbbb-1111-2222-3333-444444444444";
+    const api = makeApi({
+      projects: [demoProjectRow(pid)],
+      assets: [
+        {
+          id: "asset-demo",
+          project_id: null,
+          unique_slug: `panel_${demoPanelId.slice(0, 8)}`,
+        },
+        {
+          id: "asset-other",
+          project_id: null,
+          unique_slug: `panel_${otherPanelId.slice(0, 8)}`,
+        },
+      ],
+      storyboards: [{ id: "board-1", project_id: pid }],
+      panelsByBoard: new Map([["board-1", [{ id: demoPanelId }]]]),
+    });
+    await resetDemoData(api);
+    const deletedIds = api.deleted
+      .filter((d) => d[0] === "deleteAsset")
+      .map((d) => d[1]);
+    assert(deletedIds.includes("asset-demo"));
+    assert(!deletedIds.includes("asset-other"));
   });
 
   it("collects per-row errors without abandoning the rest of the teardown", async () => {

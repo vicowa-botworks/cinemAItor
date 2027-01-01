@@ -12,6 +12,12 @@ import { DEMO_FILM } from "./demo-content.js";
  * listAssets, global via the project's generation jobs, which record their
  * asset_id), and deletes all of it in a foreign-key-safe order.
  *
+ * Panel-preview assets get a third discovery leg (#245): their jobs only
+ * started carrying the project_id late, so a reset must also catch previews
+ * whose jobs predate the stamp — each panel's preview asset carries the
+ * deterministic slug `panel_<panel-id-first-8>`, resolved through one
+ * listAssets search and matched exactly (the API has no by-slug lookup).
+ *
  * @param {object} api - the ApiClient (the asset/timeline/creative list and delete methods).
  * @returns {Promise<{found: boolean, project_id: string|null, deleted: object, errors: string[]}>}
  */
@@ -53,6 +59,19 @@ export async function resetDemoData(api) {
     }
   } catch (e) {
     push("listJobs", e);
+  }
+  // #245 defense in depth: panel-preview jobs created before the project_id
+  // stamp carry no project_id, so the filter above cannot see them. Resolve
+  // each panel's preview asset by its deterministic slug instead — one
+  // search (the API has no by-slug lookup), matched exactly against the demo
+  // project's own panels below.
+  const panelPreviewIds = new Map();
+  try {
+    for (const a of await api.listAssets({ q: "panel_" })) {
+      panelPreviewIds.set(a.unique_slug, a.id);
+    }
+  } catch (e) {
+    push("listAssets(panel previews)", e);
   }
 
   // Delete referencing rows first (timelines, scenes, panels), then the assets
@@ -103,6 +122,12 @@ export async function resetDemoData(api) {
       panels = await api.listPanels(sb.id);
     } catch (e) {
       push(`listPanels(${sb.id})`, e);
+    }
+    // The panel's preview asset (created on first generate-preview) carries
+    // the slug the backend derived from the panel id.
+    for (const p of panels) {
+      const previewId = panelPreviewIds.get(`panel_${p.id.slice(0, 8)}`);
+      if (previewId) assetIds.add(previewId);
     }
     await bulk(
       "panels",
