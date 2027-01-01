@@ -7,6 +7,7 @@ import {
   clearMovieState,
   loadMovieState,
   MOVIE_PAGES,
+  newMovieRunToken,
   routeForPage,
   saveMovieState,
 } from "./demo-movie-state.js";
@@ -47,6 +48,10 @@ export const MovieDemoHost = (superClass) =>
       this._movieStarting = false;
       this._movieError = "";
       this._movieNavHandler = null;
+      // The token of the run this host started/re-hosted; it rides inside the
+      // persisted state so a reset (or another tab's fresh run) can make this
+      // host's run notice it no longer owns the stored progress (issue #244).
+      this._movieRunToken = "";
     }
 
     connectedCallback() {
@@ -118,13 +123,15 @@ export const MovieDemoHost = (superClass) =>
       try {
         const preflight = await demoPreflight(api);
         const scratch = {};
+        const token = newMovieRunToken();
         saveMovieState({
           page: this.movieDemoPage,
           doneIds: [],
           scratch,
           startedAt: Date.now(),
+          token,
         });
-        await this._startMovieRun(preflight, scratch, []);
+        await this._startMovieRun(preflight, scratch, [], token);
       } catch (err) {
         this._movieError = err instanceof Error ? err.message : String(err);
       } finally {
@@ -144,6 +151,7 @@ export const MovieDemoHost = (superClass) =>
           preflight,
           state.scratch ?? {},
           state.doneIds ?? [],
+          state.token,
         );
       } catch (err) {
         this._movieError = err instanceof Error ? err.message : String(err);
@@ -153,9 +161,11 @@ export const MovieDemoHost = (superClass) =>
     /**
      * Build this page's segment and start a guided run over it. `scratch` is
      * the (possibly restored) cross-page state; `doneIds` are steps already
-     * completed on earlier pages (seeded so the engine skips them).
+     * completed on earlier pages (seeded so the engine skips them); `token`
+     * identifies this run inside the persisted state (issue #244).
      */
-    async _startMovieRun(preflight, scratch, doneIds) {
+    async _startMovieRun(preflight, scratch, doneIds, token = "") {
+      this._movieRunToken = token;
       const steps = movieDemoStepsForPage(this, preflight, this.movieDemoPage);
       if (steps.length === 0) return;
       const run = new DemoRun({
@@ -172,6 +182,19 @@ export const MovieDemoHost = (superClass) =>
     }
 
     /**
+     * True when the persisted movie state still belongs to this host's run:
+     * it exists (a demo reset or a finished movie clears it) and carries this
+     * run's token. Once the run stops owning the state, no write may recreate
+     * it — that is what keeps a stale run from re-saving progress a reset
+     * cleared, or clobbering another tab's fresh run (issue #244).
+     */
+    _movieRunOwnsState() {
+      const stored = loadMovieState();
+      if (!stored) return false;
+      return stored.token === this._movieRunToken;
+    }
+
+    /**
      * Persist the run's progress (done step ids + live scratch) to
      * localStorage so the next page — or a later visit — can re-host it.
      */
@@ -183,11 +206,16 @@ export const MovieDemoHost = (superClass) =>
       // would clobber it with this page's id when the hash change / disconnect
       // fires right after the navigation. Failed runs are kept resumable too.
       if (run.finished) return;
+      // The state was cleared underneath (a demo reset) or replaced by another
+      // run: re-saving would undo the reset's "progress cleared" promise and
+      // re-host a stale run on the next movie page (issue #244).
+      if (!this._movieRunOwnsState()) return;
       saveMovieState({
         page: this.movieDemoPage,
         doneIds: this._movieDoneIds(run),
         scratch: this._clone(run.ctx.scratch),
         startedAt: loadMovieState()?.startedAt ?? Date.now(),
+        token: this._movieRunToken,
       });
     }
 
@@ -226,6 +254,15 @@ export const MovieDemoHost = (superClass) =>
     _advanceMovieDemo() {
       const run = this._movieRun;
       if (!run) return;
+      // A reset (or another tab's fresh run) cleared or replaced the stored
+      // state: this run no longer owns the demo. Stop it instead of re-saving
+      // stale progress or navigating onto objects that no longer exist.
+      if (!this._movieRunOwnsState()) {
+        run.stop();
+        this._movieRun = null;
+        this.requestUpdate?.();
+        return;
+      }
       const doneIds = this._movieDoneIds(run);
       const scratch = this._clone(run.ctx.scratch);
       const next = this._nextPendingPage(doneIds);
@@ -240,6 +277,7 @@ export const MovieDemoHost = (superClass) =>
         doneIds,
         scratch,
         startedAt: loadMovieState()?.startedAt ?? Date.now(),
+        token: this._movieRunToken,
       });
       window.location.hash = routeForPage(next.page, scratch);
     }
