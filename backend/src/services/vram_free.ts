@@ -115,6 +115,11 @@ interface GpuProc {
   cmdline: string;
 }
 
+// NVML-only by necessity (issue #247 residual): per-PID attribution has no
+// CUDA-side equivalent, so on an NVML-dead host this report stays empty even
+// when hardware detection proves the GPU present (telemetry "cuda"/"device").
+// The device-wide totals/used below flow from the hardware probe; holder
+// enumeration does not. Follow-up issue filed on the ticket.
 async function gpuProcesses(): Promise<GpuProc[]> {
   const out = await runCommand("nvidia-smi", [
     "--query-compute-apps=pid,used_memory",

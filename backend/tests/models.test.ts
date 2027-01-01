@@ -29,9 +29,13 @@ import { checkModelHealth } from "../src/services/model_health.ts";
 import {
   describeHardware,
   detectHardware,
+  detectNvidiaGpuWithoutNvml,
   type HardwareInfo,
   invalidateHardwareCache,
   modelRequirementWarnings,
+  parseCudaProbeOutput,
+  parseNvidiaProcInformation,
+  parseNvidiaProcVersion,
   parseNvidiaSmiMemory,
 } from "../src/services/hardware.ts";
 
@@ -52,6 +56,7 @@ function fakeHardware(overrides: Partial<HardwareInfo> = {}): HardwareInfo {
       vram_used_mb: 0,
       driver_version: "550.0",
       cuda_version: "12.4",
+      telemetry: "nvml",
     },
     detected_at: "2026-01-01T00:00:00.000Z",
     ...overrides,
@@ -1060,6 +1065,7 @@ describe("model manager", () => {
         vram_used_mb: 2048,
         driver_version: "570.81.09",
         cuda_version: "12.6",
+        telemetry: "nvml",
       },
       detected_at: "2026-08-26T00:00:00.000Z",
     };
@@ -1163,6 +1169,239 @@ describe("model manager", () => {
       Deno.env.set("PATH", oldPath);
       await Deno.remove(binDir, { recursive: true });
     }
+  });
+
+  // -- issue #247: NVML dead, CUDA alive ------------------------------------
+  //
+  // The factory machine has no NVIDIA GPU at all, so the broken-NVML state
+  // (nvidia-smi fails while the CUDA driver API keeps working) is simulated
+  // with fixture directories: a fake procfs, fake device nodes, and a fake
+  // model-venv python that answers the CUDA probe.
+
+  it("parses the driver procfs version and per-GPU information", () => {
+    assertEquals(
+      parseNvidiaProcVersion(
+        "NVRM version: NVIDIA UNIX x86_64 Kernel Module  620.73.04  " +
+          "Wed Nov 12 18:23:09 UTC 2025\n" +
+          "GCC version: gcc version 11.4.0 (Ubuntu 11.4.0-1ubuntu1~22.04)",
+      ),
+      "620.73.04",
+    );
+    assertEquals(parseNvidiaProcVersion(null), null);
+    assertEquals(parseNvidiaProcVersion("garbage"), null);
+    assertEquals(
+      parseNvidiaProcInformation(
+        "IRQ: Minor Number: 0\nVideo BIOS: 96.02.67.00.02\n" +
+          "Model: NVIDIA GeForce RTX 4090\nGPU UUID: GPU-1234\n",
+      ),
+      "NVIDIA GeForce RTX 4090",
+    );
+    assertEquals(parseNvidiaProcInformation(null), null);
+    assertEquals(parseNvidiaProcInformation("no model line"), null);
+  });
+
+  it("parses the CUDA probe output and rejects errors/garbage", () => {
+    assertEquals(
+      parseCudaProbeOutput(
+        '{"total_mb": 97264, "free_mb": 64364, ' +
+          '"name": "NVIDIA RTX PRO 6000 Blackwell", "cuda_version": "12.8"}',
+      ),
+      {
+        model: "NVIDIA RTX PRO 6000 Blackwell",
+        vram_mb: 97264,
+        vram_used_mb: 32900,
+        cuda_version: "12.8",
+      },
+    );
+    // Stray noise around the JSON line is tolerated; the numbers line wins.
+    assertEquals(
+      parseCudaProbeOutput(
+        "WARNING: torch build hint\n" + '{"total_mb": 24576, "free_mb": 20480}\n',
+      ),
+      { model: null, vram_mb: 24576, vram_used_mb: 4096, cuda_version: null },
+    );
+    // A torch import failure, unavailable CUDA, garbage, or empty output all
+    // mean "this candidate has no numbers".
+    assertEquals(
+      parseCudaProbeOutput('{"error": "import: No module named \'torch\'"}'),
+      null,
+    );
+    assertEquals(parseCudaProbeOutput('{"error": "cuda-unavailable"}'), null);
+    assertEquals(parseCudaProbeOutput("Traceback (most recent call last):"), null);
+    assertEquals(parseCudaProbeOutput(""), null);
+    assertEquals(parseCudaProbeOutput(null), null);
+    // free > total (driver quirk) clamps used to 0; total <= 0 is rejected.
+    assertEquals(
+      parseCudaProbeOutput('{"total_mb": 1024, "free_mb": 2048}'),
+      { model: null, vram_mb: 1024, vram_used_mb: 0, cuda_version: null },
+    );
+    assertEquals(parseCudaProbeOutput('{"total_mb": 0, "free_mb": 0}'), null);
+  });
+
+  async function nvmlDeadFixture(root: string, probeLine: string | null) {
+    // Fake kernel-module procfs: version + one GPU record.
+    const procRoot = join(root, "proc");
+    const gpuDir = join(procRoot, "gpus", "0000:01:00.0");
+    await Deno.mkdir(gpuDir, { recursive: true });
+    await Deno.writeTextFile(
+      join(procRoot, "version"),
+      "NVRM version: NVIDIA UNIX x86_64 Kernel Module  620.73.04  " +
+        "Wed Nov 12 18:23:09 UTC 2025\n",
+    );
+    await Deno.writeTextFile(
+      join(gpuDir, "information"),
+      "IRQ: Minor Number: 0\nVideo BIOS: 96.02.67.00.02\n" +
+        "Model: NVIDIA RTX PRO 6000 Blackwell\nGPU UUID: GPU-1\n",
+    );
+    // Fake device nodes.
+    const devDir = join(root, "dev");
+    await Deno.mkdir(devDir, { recursive: true });
+    await Deno.writeTextFile(join(devDir, "nvidia0"), "");
+    await Deno.writeTextFile(join(devDir, "nvidiactl"), "");
+    // Fake model venv whose python answers (or refuses) the CUDA probe.
+    const dataDir = join(root, "app_data");
+    const venvBin = join(dataDir, "models", "blackwell", ".venv", "bin");
+    await Deno.mkdir(venvBin, { recursive: true });
+    const py = join(venvBin, "python");
+    const lines = ["#!/bin/sh"];
+    if (probeLine !== null) {
+      lines.push(`printf '%s\\n' '${probeLine}'`);
+    } else {
+      lines.push(`printf '%s\\n' '{"error": "import: No module named \\'torch\\'"}'`);
+    }
+    lines.push("");
+    await Deno.writeTextFile(py, lines.join("\n"));
+    await Deno.chmod(py, 0o755);
+    return { procRoot, devDir, dataDir };
+  }
+
+  it("keeps the GPU when nvidia-smi is dead: the CUDA probe supplies numbers", async () => {
+    const root = await Deno.makeTempDir({ prefix: "cinemaitor_nvml_dead_" });
+    try {
+      const fixture = await nvmlDeadFixture(
+        root,
+        '{"total_mb": 97264, "free_mb": 64364, ' +
+          '"name": "NVIDIA RTX PRO 6000 Blackwell", "cuda_version": "12.8"}',
+      );
+      const gpu = await detectNvidiaGpuWithoutNvml({
+        procRoot: fixture.procRoot,
+        devDir: fixture.devDir,
+        appDataDir: fixture.dataDir,
+      });
+      assert(gpu !== null, "a dead nvidia-smi must not erase a present GPU");
+      assertEquals(gpu.telemetry, "cuda");
+      assertEquals(gpu.vram_mb, 97264);
+      assertEquals(gpu.vram_used_mb, 32900);
+      assertEquals(gpu.driver_version, "620.73.04");
+      assertEquals(gpu.model, "NVIDIA RTX PRO 6000 Blackwell");
+      assertEquals(gpu.cuda_version, "12.8");
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+
+  it("reports presence-only when no probe candidate has numbers", async () => {
+    const root = await Deno.makeTempDir({ prefix: "cinemaitor_nvml_device_" });
+    try {
+      const fixture = await nvmlDeadFixture(root, null); // python errors: no torch
+      // Hermetic PATH: even a host python3 must not answer the probe.
+      const binDir = join(root, "bin");
+      await Deno.mkdir(binDir, { recursive: true });
+      const py3 = join(binDir, "python3");
+      await Deno.writeTextFile(
+        py3,
+        "#!/bin/sh\nprintf '%s\\n' '{\"error\": \"cuda-unavailable\"}'\n",
+      );
+      await Deno.chmod(py3, 0o755);
+      const oldPath = Deno.env.get("PATH") ?? "";
+      Deno.env.set("PATH", binDir);
+      try {
+        const gpu = await detectNvidiaGpuWithoutNvml({
+          procRoot: fixture.procRoot,
+          devDir: fixture.devDir,
+          appDataDir: fixture.dataDir,
+        });
+        assert(gpu !== null, "the GPU is present — only its telemetry is dead");
+        assertEquals(gpu.telemetry, "device");
+        assertEquals(gpu.vram_mb, null);
+        assertEquals(gpu.vram_used_mb, null);
+        assertEquals(gpu.driver_version, "620.73.04");
+        assertEquals(gpu.model, "NVIDIA RTX PRO 6000 Blackwell");
+      } finally {
+        Deno.env.set("PATH", oldPath);
+      }
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+
+  it("does not invent a GPU when only the driver version file exists", async () => {
+    // A loaded kernel module with no GPU records and no device nodes is not
+    // a GPU — presence requires the per-GPU procfs entries or device nodes.
+    const root = await Deno.makeTempDir({ prefix: "cinemaitor_nvml_nogpu_" });
+    try {
+      const procRoot = join(root, "proc");
+      await Deno.mkdir(procRoot, { recursive: true });
+      await Deno.writeTextFile(
+        join(procRoot, "version"),
+        "NVRM version: NVIDIA UNIX x86_64 Kernel Module  620.73.04\n",
+      );
+      const devDir = join(root, "dev");
+      await Deno.mkdir(devDir, { recursive: true });
+      await Deno.writeTextFile(join(devDir, "null"), ""); // a non-nvidia node
+      const gpu = await detectNvidiaGpuWithoutNvml({ procRoot, devDir });
+      assertEquals(gpu, null);
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+
+  it("warns GPU-present-but-telemetry-unavailable instead of no GPU", async () => {
+    const modelShape = {
+      id: "m1",
+      name: "Big Model",
+      vram_requirement_mb: 8192,
+      ram_requirement_mb: null,
+      dependencies: [],
+    };
+    const warnings = await modelRequirementWarnings(
+      modelShape,
+      fakeHardware({
+        gpu: {
+          vendor: "nvidia",
+          model: "NVIDIA RTX PRO 6000 Blackwell",
+          vram_mb: null,
+          vram_used_mb: null,
+          driver_version: "620.73.04",
+          cuda_version: null,
+          telemetry: "device",
+        },
+      }),
+    );
+    const text = warnings.map((w) => w.warning).join(" | ");
+    assert(text.includes("GPU present but nvidia-smi unavailable"), text);
+    assert(!text.includes("no GPU"), text);
+  });
+
+  it("describes an NVML-dead GPU as present with unknown VRAM", () => {
+    const desc = describeHardware({
+      platform: "linux",
+      arch: "x86_64",
+      cpu_count: 32,
+      mem_total_mb: 262144,
+      gpu: {
+        vendor: "nvidia",
+        model: "NVIDIA RTX PRO 6000 Blackwell",
+        vram_mb: null,
+        vram_used_mb: null,
+        driver_version: "620.73.04",
+        cuda_version: null,
+        telemetry: "device",
+      },
+      detected_at: "2026-01-01T00:00:00.000Z",
+    });
+    assert(desc.includes("present, but VRAM telemetry is unavailable"), desc);
+    assert(!desc.includes("no GPU detected"), desc);
   });
 
   it("computes requirement warnings from hardware", async () => {

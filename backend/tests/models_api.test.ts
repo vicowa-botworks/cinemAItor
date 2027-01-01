@@ -645,6 +645,7 @@ describe("models api", () => {
               "vram_used_mb",
               "driver_version",
               "cuda_version",
+              "telemetry",
             ]
           ) {
             assert(key in g, `gpu report missing key: ${key}`);
