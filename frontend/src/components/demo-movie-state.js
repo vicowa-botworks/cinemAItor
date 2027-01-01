@@ -9,8 +9,27 @@
 //
 // The shape is tiny and defensive: a corrupted or partial record degrades to
 // "no active movie" rather than crashing the host page.
+//
+// Each saved record also carries a run `token` identifying the movie run that
+// started it. A running movie only persists while the stored record still
+// carries its own token, so a demo reset (which clears the record) or another
+// tab's fresh run (which replaces it) makes stale runs refuse to re-save —
+// the cleared "no active movie" stays cleared instead of being resurrected by
+// a run that was still polling (issue #244).
 
-const KEY = "cinemaitor:demo:movie";
+export const MOVIE_STATE_KEY = "cinemaitor:demo:movie";
+
+/**
+ * A fresh token for a newly started movie run. The token rides inside the
+ * persisted state record; see the header note on issue #244. Legacy records
+ * without a token normalize to "" and keep working exactly as before.
+ */
+export function newMovieRunToken() {
+  return typeof crypto !== "undefined" &&
+      typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `run_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
 
 // The pages the guided movie walks through, in order. `route` builds the hash
 // to navigate to from the run's scratch (the ids created so far).
@@ -84,7 +103,7 @@ export function routeForPage(page, scratch) {
  */
 export function loadMovieState() {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(MOVIE_STATE_KEY);
     if (!raw) return null;
     const s = JSON.parse(raw);
     if (!s || typeof s !== "object" || !isMoviePage(s.page)) return null;
@@ -92,6 +111,7 @@ export function loadMovieState() {
     s.scratch = s.scratch && typeof s.scratch === "object" ? s.scratch : {};
     s.navigating = Boolean(s.navigating);
     s.startedAt = typeof s.startedAt === "number" ? s.startedAt : Date.now();
+    s.token = typeof s.token === "string" ? s.token : "";
     return s;
   } catch {
     return null;
@@ -101,7 +121,7 @@ export function loadMovieState() {
 /** Persist the guided-movie state. Never throws (quota / privacy mode). */
 export function saveMovieState(state) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(MOVIE_STATE_KEY, JSON.stringify(state));
   } catch {
     // localStorage full or unavailable — resume degrades; the run continues in memory.
   }
@@ -110,7 +130,7 @@ export function saveMovieState(state) {
 /** Clear any active guided-movie state. Never throws. */
 export function clearMovieState() {
   try {
-    localStorage.removeItem(KEY);
+    localStorage.removeItem(MOVIE_STATE_KEY);
   } catch {
     // ignore
   }

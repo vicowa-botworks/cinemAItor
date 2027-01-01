@@ -1,6 +1,6 @@
 import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
-import { DemoHost } from "./demo-host.js";
+import { DEMO_RESET_EVENT, DEMO_RESET_KEY, DemoHost, stopAllLiveDemoRuns } from "./demo-host.js";
 import { buildMovieDemoSteps } from "./demo-movie.js";
 import { MovieDemoHost } from "./movie-demo-host.js";
 import { clearMovieState } from "./demo-movie-state.js";
@@ -237,6 +237,21 @@ export class ProjectList extends MovieDemoHost(DemoHost(LitElement)) {
     }
     this.resetBusy = true;
     try {
+      // Stop every live demo run BEFORE wiping their state: a run still
+      // polling would otherwise re-save the cleared record or re-host onto
+      // objects the reset is deleting (issue #244). The event is window-level
+      // so both demo mixins hear it whatever they host; the direct call also
+      // stops runs parked in the keep-alive registry under any host key.
+      stopAllLiveDemoRuns();
+      window.dispatchEvent(new CustomEvent(DEMO_RESET_EVENT));
+      // Cross-tab belt-and-suspenders: other tabs' storage guards see this
+      // stamp and stop their own runs (the movie-state clear below reaches
+      // their MovieDemoHost instances through their storage listener too).
+      try {
+        localStorage.setItem(DEMO_RESET_KEY, String(Date.now()));
+      } catch {
+        // localStorage unavailable — the same-tab stop above already landed.
+      }
       // The saved run (localStorage) is independent of the DB objects — the demo
       // stores it the moment you start, before anything is created. Clear it
       // either way so a stopped/partial run can't re-appear as a card.

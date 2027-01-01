@@ -5,6 +5,8 @@ import {
   isMoviePage,
   loadMovieState,
   MOVIE_PAGES,
+  MOVIE_STATE_KEY,
+  newMovieRunToken,
   nextMoviePage,
   pageForStage,
   pageIndex,
@@ -153,6 +155,37 @@ describe("demo-movie-state", () => {
     assert(loadMovieState() !== null);
     clearMovieState();
     assertEquals(loadMovieState(), null);
+  });
+
+  it("round-trips the run token and normalises missing or malformed ones", () => {
+    freshStore();
+    saveMovieState({
+      page: "projects",
+      doneIds: [],
+      scratch: {},
+      startedAt: 1,
+      token: "run-A",
+    });
+    assertEquals(loadMovieState().token, "run-A");
+    // A legacy record written before the token existed keeps working: the
+    // missing token normalises to "" so a tokenless run still owns it.
+    saveMovieState({ page: "projects", doneIds: [], scratch: {} });
+    assertEquals(loadMovieState().token, "");
+    saveMovieState({ page: "projects", doneIds: [], scratch: {}, token: 42 });
+    assertEquals(loadMovieState().token, "", "a non-string token → ''");
+  });
+
+  it("newMovieRunToken returns fresh, non-empty, unique tokens", () => {
+    const a = newMovieRunToken();
+    const b = newMovieRunToken();
+    assert(typeof a === "string" && a.length > 0);
+    assert(a !== b, "two runs must not share a token");
+  });
+
+  it("the state record lives under the published key", () => {
+    freshStore();
+    saveMovieState({ page: "projects", doneIds: [], scratch: {} });
+    assert(globalThis.localStorage.getItem(MOVIE_STATE_KEY) !== null);
   });
 
   it("never throws when localStorage is unavailable", () => {
