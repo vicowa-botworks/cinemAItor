@@ -1200,6 +1200,19 @@ describe("model manager", () => {
       noGpu.some((w) => w.warning.includes("no GPU")),
       "expected missing GPU warning",
     );
+
+    // Issue #242: a zero (or null) VRAM requirement means the model needs
+    // no GPU at all — never a VRAM/GPU warning, even on a GPU-less host.
+    const zeroVram = await modelRequirementWarnings(
+      { ...modelShape, vram_requirement_mb: 0, ram_requirement_mb: null, dependencies: [] },
+      fakeHardware({ gpu: null }),
+    );
+    assertEquals(zeroVram.length, 0);
+    const nullVram = await modelRequirementWarnings(
+      { ...modelShape, vram_requirement_mb: null, ram_requirement_mb: null, dependencies: [] },
+      fakeHardware({ gpu: null }),
+    );
+    assertEquals(nullVram.length, 0);
   });
 
   it("writes audit entries for model lifecycle", () => {
