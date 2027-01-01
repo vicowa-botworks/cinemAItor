@@ -28,9 +28,10 @@ export async function resetDemoData(api) {
   const push = (label, err) => errors.push(`${label}: ${err?.message || err}`);
 
   const projects = await api.listProjects();
-  const project = projects.find(
-    (p) => p.display_name === DEMO_FILM.project.name,
-  );
+  // Project rows carry `name` (backend rowToProject) — there is no
+  // `display_name` field on projects, so matching on it never finds the demo
+  // project and the reset silently reports "no demo data".
+  const project = projects.find((p) => p.name === DEMO_FILM.project.name);
   if (!project) return { found: false, project_id: null, deleted, errors };
   const pid = project.id;
 
@@ -59,7 +60,11 @@ export async function resetDemoData(api) {
   // The hard deletes (timeline/scene/panel) cascade their children; the asset
   // soft delete has no 409, so its order relative to the rest is free.
   const bulk = async (label, pairs) => {
-    const results = await Promise.allSettled(pairs);
+    // allSettled must see the PROMISES, not the [id, promise] pairs — an
+    // array element is not a thenable, so handing it the pairs directly made
+    // every row report "fulfilled" (failures counted as successes) and left
+    // the real rejections unhandled.
+    const results = await Promise.allSettled(pairs.map(([, p]) => p));
     for (let i = 0; i < results.length; i++) {
       const r = results[i];
       if (r.status === "fulfilled") deleted[label] += 1;
