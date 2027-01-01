@@ -581,6 +581,22 @@ export function setVersionProxy(
   return getAssetVersion(versionId);
 }
 
+/**
+ * Replace a version's technical metadata JSON (or clear it with `null`).
+ * Used by the lazy video-duration backfill; callers merge over the existing
+ * JSON so other metadata blocks survive.
+ */
+export function setVersionTechnicalMetadata(
+  versionId: string,
+  technicalMetadataJson: string | null,
+): AssetVersion | undefined {
+  const db = getDb();
+  db.prepare(
+    "UPDATE asset_versions SET technical_metadata_json = ? WHERE id = ?",
+  ).run(technicalMetadataJson, versionId);
+  return getAssetVersion(versionId);
+}
+
 /** Point the active/preview version pointers back at an older version. */
 export function restoreAssetVersion(
   assetId: string,

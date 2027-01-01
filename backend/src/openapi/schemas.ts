@@ -734,6 +734,16 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
       created_at: isoDate,
       updated_at: isoDate,
       created_by_user_id: { type: ["integer", "null"] },
+      preview_mime_type: {
+        type: ["string", "null"],
+        description:
+          "MIME type of the version feeding the preview (preview_version_id ?? active_version_id); present on list/detail payloads",
+      },
+      duration_seconds: {
+        type: ["number", "null"],
+        description:
+          "Playback duration of the preview version in seconds when known (video versions are lazily probed and persisted); null means unknown",
+      },
     },
   },
 

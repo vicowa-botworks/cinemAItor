@@ -37,6 +37,12 @@ import {
   parseReferenceInputs,
 } from "@cinemaItor/services/asset_generation.ts";
 import {
+  captureVideoDuration,
+  previewMetaFor,
+  previewMetaForAll,
+  withVideoDurationSeconds,
+} from "@cinemaItor/services/media_duration.ts";
+import {
   clampThumbnailWidth,
   generateThumbnail,
   quantizeTimestamp,
@@ -208,7 +214,7 @@ function assetDetail(asset: Asset): Record<string, unknown> {
 }
 
 export const assetRouter = new Router()
-  .get("/api/v1/assets", authMiddleware, (ctx, _next) => {
+  .get("/api/v1/assets", authMiddleware, async (ctx, _next) => {
     const userId = requireUserId(ctx);
     const search = ctx.request.url as unknown as URL;
     const filter: AssetFilter = {
@@ -222,7 +228,10 @@ export const assetRouter = new Router()
       tag: search.searchParams.get("tag") ?? undefined,
       q: search.searchParams.get("q") ?? undefined,
     };
-    ctx.response.body = listAssets(userId, filter);
+    // Issue #241: each asset carries the preview version's MIME type and its
+    // duration (lazily probed + persisted for video versions) so the library
+    // card can route video previews and paint the duration badge.
+    ctx.response.body = await previewMetaForAll(listAssets(userId, filter));
   })
   .post("/api/v1/assets", authMiddleware, async (ctx, _next) => {
     const userId = requireUserId(ctx);
@@ -276,11 +285,15 @@ export const assetRouter = new Router()
     ctx.response.status = 202;
     ctx.response.body = result;
   })
-  .get("/api/v1/assets/:id", authMiddleware, (ctx, _next) => {
+  .get("/api/v1/assets/:id", authMiddleware, async (ctx, _next) => {
     const userId = requireUserId(ctx);
     const asset = getAssetAccessible(ctx.params.id, userId);
     if (!asset) throw notFound("Asset not found");
-    ctx.response.body = assetDetail(asset);
+    // Issue #241: same preview metadata as the list payload.
+    ctx.response.body = {
+      ...assetDetail(asset),
+      ...(await previewMetaFor(asset)),
+    };
   })
   .patch("/api/v1/assets/:id", authMiddleware, async (ctx, _next) => {
     const userId = requireUserId(ctx);
@@ -324,13 +337,16 @@ export const assetRouter = new Router()
     const { stream, filename, notes, technicalMetadata } = readRawUpload(ctx, maxBytes);
     const stored = await getContentStore().putStream(stream, filename, maxBytes);
     const type = mediaTypeFor(filename || stored.path);
+    // Issue #241: capture the video duration at write time so the library
+    // card's duration badge has a data source; null stays "unknown".
+    const durationSeconds = await captureVideoDuration(stored.path, type.mime);
     const version = createAssetVersion(asset.id, userId, {
       content_hash: stored.hash,
       file_path: stored.path,
       format: type.format,
       mime_type: type.mime,
       file_size: stored.size,
-      technical_metadata_json: technicalMetadata,
+      technical_metadata_json: withVideoDurationSeconds(technicalMetadata, durationSeconds),
       notes,
     });
     queueProxyGeneration(asset.id, version, userId, asset.project_id);
@@ -374,6 +390,16 @@ export const assetRouter = new Router()
       } else {
         throw badRequest("technical_metadata must be an object or JSON string");
       }
+    }
+
+    // Issue #241: capture the video duration at write time (same contract as
+    // the raw upload route); only a successful probe changes the metadata.
+    const durationSeconds = await captureVideoDuration(storedPath, type.mime);
+    if (durationSeconds !== null) {
+      technicalMetadata = withVideoDurationSeconds(
+        technicalMetadata ?? null,
+        durationSeconds,
+      );
     }
 
     const version = createAssetVersion(asset.id, userId, {

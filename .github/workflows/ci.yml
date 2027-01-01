@@ -109,7 +109,9 @@ jobs:
 
       - name: Run real-engine derivation tests
         working-directory: ./backend
-        run: deno test --allow-net --allow-env --allow-read --allow-write --allow-ffi --allow-run tests/derived_media_real.test.ts
+        # asset_duration_api.test.ts carries the issue #241 duration legs that
+        # self-ignore without ffmpeg; running it here pins the real-probe path.
+        run: deno test --allow-net --allow-env --allow-read --allow-write --allow-ffi --allow-run tests/derived_media_real.test.ts tests/asset_duration_api.test.ts
 
   test-frontend:
     name: Frontend Tests
