@@ -15,6 +15,7 @@ import {
   saveCopilotChat,
   turnsFromConversationLog,
 } from "../copilot-chat.js";
+import { formatHardwareWarning } from "../hardware-warnings.js";
 import { installProgressLabel, installProgressPercent } from "../install-progress.js";
 import {
   defaultTaskTypesFor,
@@ -1619,7 +1620,7 @@ export class ModelManager extends LitElement {
                 </div>
               </div>
               ${this.hwWarnings.map(
-                (w) => html`<div class="hw-warning">⚠ ${w}</div>`,
+                (w) => html`<div class="hw-warning">⚠ ${formatHardwareWarning(w)}</div>`,
               )}
             `
             : html`<div class="empty">No hardware report available.</div>`}

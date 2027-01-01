@@ -268,7 +268,9 @@ job instead of always forcing a CPU fallback.
   cache and re-probes live (used by the pre-generation VRAM re-check after the user frees up
   memory).
 - **Requirement warnings**: each enabled model is compared against detected hardware (VRAM / total
-  RAM / missing dependencies) and reported by `/api/v1/models/hardware`.
+  RAM / missing dependencies) and reported by `/api/v1/models/hardware`. A model declaring a 0 MB
+  VRAM requirement (e.g. a `local_cli` runner that calls a remote API) needs no GPU and never gets a
+  VRAM/GPU warning, even on a GPU-less host.
 - **Disable**: disabled models are excluded from task-mapping lookups, so the generation pipeline
   will never pick them.
 - **Benchmark** (`model_benchmark.ts`, job type `model_benchmark`): a deterministic performance

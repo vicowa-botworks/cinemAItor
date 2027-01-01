@@ -227,7 +227,12 @@ export async function modelRequirementWarnings(
   const warn = (message: string) =>
     warnings.push({ model_id: model.id, model_name: model.name, warning: message });
 
-  if (model.vram_requirement_mb !== null) {
+  // Only a positive VRAM requirement can be unmet: a model declaring 0 MB
+  // (e.g. a local_cli runner that calls a remote API) needs no GPU at all,
+  // so it never gets a VRAM/GPU warning (issue #242 — the old `!== null`
+  // guard let 0 through and emitted a bogus "Requires 0 MB VRAM but no GPU
+  // was detected" on GPU-less hosts).
+  if (model.vram_requirement_mb !== null && model.vram_requirement_mb > 0) {
     if (!hardware.gpu) {
       warn(
         `Requires ${model.vram_requirement_mb} MB VRAM but no GPU was detected`,
