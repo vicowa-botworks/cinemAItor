@@ -1,8 +1,10 @@
 import { assertEquals } from "jsr:@std/assert";
 import { describe, it } from "jsr:@std/testing/bdd";
 import { MovieDemoHost } from "../src/components/movie-demo-host.js";
+import { DEMO_RESET_KEY } from "../src/components/demo-host.js";
 import {
   loadMovieState,
+  MOVIE_STATE_KEY,
   saveMovieState,
 } from "../src/components/demo-movie-state.js";
 
@@ -397,5 +399,173 @@ describe("MovieDemoHost run-token persistence guard (issue #244)", () => {
     assertEquals(st?.page, "assets");
     assertEquals(st?.token, "T1");
     assertEquals(loc.hash, "#/project/P/assets");
+  });
+});
+
+describe("MovieDemoHost demo-reset stop (issue #244)", () => {
+  function setStore(store) {
+    Object.defineProperty(globalThis, "localStorage", {
+      value: store,
+      writable: true,
+      configurable: true,
+    });
+  }
+
+  it("a demo-reset stops the hosted run", () => {
+    setStore(freshStore());
+    mockWindow();
+    const h = makeHost("projects");
+    const run = {
+      finished: false,
+      failed: false,
+      states: [],
+      ctx: { scratch: {} },
+      stopped: false,
+      stop() {
+        this.stopped = true;
+      },
+    };
+    h._movieRun = run;
+
+    h._onDemoReset();
+
+    assertEquals(run.stopped, true, "the reset stops the hosted run");
+    assertEquals(h._movieRun, null, "and the panel goes away");
+  });
+
+  it("a reset during re-host preflight aborts the re-host", async () => {
+    setStore(freshStore());
+    mockWindow();
+    saveMovieState({
+      page: "projects",
+      doneIds: [],
+      scratch: {},
+      startedAt: 1,
+      token: "T1",
+    });
+    const h = makeHost("projects");
+    let releasePreflight;
+    const gate = new Promise((resolve) => {
+      releasePreflight = resolve;
+    });
+    h._moviePreflight = () => gate;
+
+    const hosting = h._maybeHostMovieDemo();
+    h._onDemoReset(); // the reset lands while preflight is in flight
+    releasePreflight();
+    await hosting;
+
+    assertEquals(h._movieRun, null, "the re-host did not survive the reset");
+  });
+
+  it("a reset during a fresh start aborts it and saves nothing", async () => {
+    setStore(freshStore());
+    mockWindow();
+    const h = makeHost("projects");
+    let releasePreflight;
+    const gate = new Promise((resolve) => {
+      releasePreflight = resolve;
+    });
+    h._moviePreflight = () => gate;
+
+    const starting = h._onStartMovieDemo();
+    h._onDemoReset(); // the reset lands while preflight is in flight
+    releasePreflight();
+    await starting;
+
+    assertEquals(h._movieRun, null, "the start did not survive the reset");
+    assertEquals(loadMovieState(), null, "the aborted start saved no state");
+    assertEquals(h._movieStarting, false, "the start button is not left busy");
+  });
+
+  function hostedRun(h) {
+    const run = {
+      finished: false,
+      failed: false,
+      states: [],
+      ctx: { scratch: {} },
+      stopped: false,
+      stop() {
+        this.stopped = true;
+      },
+    };
+    h._movieRun = run;
+    return run;
+  }
+
+  it("a storage event for the cleared movie state stops the run", () => {
+    setStore(freshStore());
+    mockWindow();
+    const h = makeHost("projects");
+    h._movieRunToken = "T1";
+    const run = hostedRun(h);
+
+    // Another tab's reset cleared the record (newValue === null).
+    h._onMovieStorage({ key: MOVIE_STATE_KEY, newValue: null });
+
+    assertEquals(run.stopped, true);
+    assertEquals(h._movieRun, null);
+  });
+
+  it("a storage event replacing the record with another run's stops this run", () => {
+    setStore(freshStore());
+    mockWindow();
+    const h = makeHost("projects");
+    h._movieRunToken = "T1";
+    const run = hostedRun(h);
+
+    h._onMovieStorage({
+      key: MOVIE_STATE_KEY,
+      newValue: JSON.stringify({ page: "projects", token: "T2" }),
+    });
+
+    assertEquals(run.stopped, true, "the record now belongs to another run");
+  });
+
+  it("a storage event carrying this run's own token does not stop it", () => {
+    setStore(freshStore());
+    mockWindow();
+    const h = makeHost("projects");
+    h._movieRunToken = "T1";
+    const run = hostedRun(h);
+
+    // Another tab re-hosted (or this record's owner saved) the SAME run.
+    h._onMovieStorage({
+      key: MOVIE_STATE_KEY,
+      newValue: JSON.stringify({ page: "projects", token: "T1" }),
+    });
+
+    assertEquals(run.stopped, false, "the run still owns the record");
+    assertEquals(h._movieRun, run);
+  });
+
+  it("storage events for other keys and corrupt values are handled safely", () => {
+    setStore(freshStore());
+    mockWindow();
+    const h = makeHost("projects");
+    h._movieRunToken = "T1";
+    const run = hostedRun(h);
+
+    h._onMovieStorage({ key: "cinemaitor:unrelated", newValue: null });
+    assertEquals(run.stopped, false, "other keys are ignored");
+
+    h._onMovieStorage({ key: MOVIE_STATE_KEY, newValue: "{corrupt" });
+    assertEquals(
+      run.stopped,
+      true,
+      "a corrupt record ends this run's ownership",
+    );
+  });
+
+  it("the demo-reset sentinel stops the hosted run cross-tab", () => {
+    setStore(freshStore());
+    mockWindow();
+    const h = makeHost("projects");
+    const run = hostedRun(h);
+
+    h._onMovieStorage({ key: DEMO_RESET_KEY, newValue: "1234" });
+
+    assertEquals(run.stopped, true);
+    assertEquals(h._movieRun, null);
   });
 });

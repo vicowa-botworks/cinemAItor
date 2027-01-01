@@ -15,6 +15,50 @@ import "./demo-runner.js";
 const liveDemoRuns = new Map();
 
 /**
+ * The window event a demo-data reset broadcasts before it clears the saved
+ * state (docs/demo.md). Both demo mixins listen for it and stop whatever run
+ * they host, so a reset can't be undone by a run that was still polling —
+ * and an in-flight start that loses the race against the reset is aborted
+ * via the generation counters (issue #244).
+ */
+export const DEMO_RESET_EVENT = "demo-reset";
+
+/**
+ * The localStorage key a demo-data reset stamps with a timestamp. Other tabs
+ * learn about the reset through the `storage` event on this key (and on the
+ * movie-state key being cleared) and stop their own runs — the same-tab
+ * broadcast above does not cross tab boundaries (issue #244).
+ */
+export const DEMO_RESET_KEY = "cinemaitor:demo-reset";
+
+/**
+ * Stop and drop every parked keep-alive run. The reset path calls this so a
+ * run parked under any host key dies with the demo data it was working on —
+ * module-level because the registry outlives the page components.
+ */
+export function stopAllLiveDemoRuns() {
+  for (const run of liveDemoRuns.values()) run.stop();
+  liveDemoRuns.clear();
+}
+
+/**
+ * Watch for the demo-reset sentinel written by another tab and stop every
+ * parked run here. Installed once at import (every tab loads the demo pages
+ * at boot); a no-op where there is no window (tests, SSR).
+ */
+export function installDemoResetStorageGuard() {
+  window.addEventListener("storage", (e) => {
+    if (e?.key === DEMO_RESET_KEY) stopAllLiveDemoRuns();
+  });
+}
+
+if (
+  typeof window !== "undefined" && typeof window.addEventListener === "function"
+) {
+  installDemoResetStorageGuard();
+}
+
+/**
  * DemoHost — mixin that adds the demo-mode entry point to a page component
  * (docs/demo.md).
  *
@@ -48,12 +92,27 @@ export const DemoHost = (superClass) =>
       this._demoStarting = false;
       this._demoError = "";
       this._demoNavHandler = null;
+      this._demoResetHandler = null;
+      this._demoStorageHandler = null;
+      // Bumped by every demo reset; an in-flight start that loses the race
+      // against a reset aborts instead of replacing the runs it stopped
+      // (issue #244).
+      this._demoGeneration = 0;
     }
 
     connectedCallback() {
       super.connectedCallback?.();
       this._demoNavHandler = () => this._onDemoNavigate();
       window.addEventListener("hashchange", this._demoNavHandler);
+      this._demoResetHandler = () => this._onDemoReset();
+      window.addEventListener(DEMO_RESET_EVENT, this._demoResetHandler);
+      // Another tab reset the demo data: stop this host's run too (the
+      // module-level guard in this file covers the runs parked with no host
+      // mounted) (issue #244).
+      this._demoStorageHandler = (e) => {
+        if (e?.key === DEMO_RESET_KEY) this._onDemoReset();
+      };
+      window.addEventListener("storage", this._demoStorageHandler);
       this._reattachLiveDemo();
     }
 
@@ -62,6 +121,14 @@ export const DemoHost = (superClass) =>
       if (this._demoNavHandler) {
         window.removeEventListener("hashchange", this._demoNavHandler);
         this._demoNavHandler = null;
+      }
+      if (this._demoResetHandler) {
+        window.removeEventListener(DEMO_RESET_EVENT, this._demoResetHandler);
+        this._demoResetHandler = null;
+      }
+      if (this._demoStorageHandler) {
+        window.removeEventListener("storage", this._demoStorageHandler);
+        this._demoStorageHandler = null;
       }
       const key = this.demoKeepAliveKey;
       const run = this._demoRun;
@@ -141,9 +208,17 @@ export const DemoHost = (superClass) =>
       if (this._demoStarting || this._demoRun) return;
       this._demoStarting = true;
       this._demoError = "";
+      const generation = this._demoGeneration;
       this.requestUpdate?.();
       try {
-        const preflight = await demoPreflight(api);
+        const preflight = await this._demoPreflight();
+        // A demo reset landed while preflight was in flight: the runs it
+        // stopped must not be replaced by this start (issue #244).
+        if (generation !== this._demoGeneration) {
+          this._demoStarting = false;
+          this.requestUpdate?.();
+          return;
+        }
         const steps = this.buildDemoSteps(mode, preflight);
         const run = new DemoRun({
           steps,
@@ -157,6 +232,34 @@ export const DemoHost = (superClass) =>
       } catch (err) {
         this._demoStarting = false;
         this._demoError = err instanceof Error ? err.message : String(err);
+        this.requestUpdate?.();
+      }
+    }
+
+    /** The preflight hook — tests override it to hold or fail the pre-start phase. */
+    _demoPreflight() {
+      return demoPreflight(api);
+    }
+
+    /**
+     * A demo-data reset was broadcast (docs/demo.md): stop this host's run —
+     * live or reattached — and drop any parked entry under this host's key,
+     * so nothing keeps working on data the reset is deleting (issue #244).
+     */
+    _onDemoReset() {
+      this._demoGeneration++;
+      const key = this.demoKeepAliveKey;
+      if (key) {
+        // A reattached run stays in the registry as well as on the instance,
+        // and a still-parked one has no instance at all — drop and stop it.
+        const parked = liveDemoRuns.get(key);
+        liveDemoRuns.delete(key);
+        parked?.stop();
+      }
+      const run = this._demoRun;
+      if (run) {
+        run.stop();
+        this._demoRun = null;
         this.requestUpdate?.();
       }
     }

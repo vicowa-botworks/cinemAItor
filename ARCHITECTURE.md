@@ -286,19 +286,33 @@ app-root (main router)
 ├── demo-runner (Lit control bar for demo runs: step checklist with progress + narration,
 │   │            scrolling narration log, Continue/Skip/Stop — host-owned open flag following
 │   │            the ai-assist-dialog convention; see docs/demo.md)
+├── demo-host (DemoHost mixin — per-page demo entry point + the keep-alive
+│   │          registry (liveDemoRuns) that lets the Projects-page auto movie run survive
+│   │          navigation (issue #197), + the demo-reset stop mechanism: `demo-reset` window
+│   │          event listeners, `stopAllLiveDemoRuns`, and the cross-tab `cinemaitor:demo-reset`
+│   │          storage guard (issue #244) — see docs/demo.md)
+├── demo-reset (resetDemoData — delete everything the full-movie demo created: demo project,
+│   │           its assets/timelines/scenes/storyboards/panels, and the global assets its
+│   │           generation jobs produced, in foreign-key-safe order; the Projects-page
+│   │           "Reset demo data" action — see docs/demo.md)
 ├── demo-movie (the Projects-page full-movie demo — buildMovieDemoSteps runs the whole pipeline
 │   │           against the API directly (create project → assets → reference pack → storyboard →
 │   │           scenes/clips → timeline → score → render), fully idempotent by unique_slug;
 │   │           movieDemoStepsForPage slices the step list into a guided page's contiguous stage
 │   │           segment — unit-tested)
 ├── demo-movie-state (guided cross-page movie demo state — pure, DOM-free, unit-tested: the
-│   │                 `cinemaitor:demo:movie` localStorage state (page/doneIds/scratch/startedAt) +
-│   │                 the stage→page/route map; see docs/demo.md)
+│   │                 `cinemaitor:demo:movie` localStorage state (page/doneIds/scratch/startedAt +
+│   │                 a run token — a run only persists while the stored record carries its own
+│   │                 token, so a demo reset or another tab's fresh run makes stale runs refuse to
+│   │                 re-save, issue #244) + the stage→page/route map; see docs/demo.md)
 ├── movie-demo-host (MovieDemoHost mixin — the guided cross-page movie demo across the five movie
 │   │                pages: hosts only the current page's stage segment, auto-navigates to the next
 │   │                page when the segment is exhausted, persists progress to localStorage after each
-│   │                step, and re-hosts a stored (stopped) run when its page is opened — separate
-│   │                from the per-page DemoHost so a page can offer both demos; see docs/demo.md)
+│   │                step (guarded by the run token), and re-hosts a stored (stopped) run when its
+│   │                page is opened; a demo reset stops the hosted run, aborts an in-flight
+│   │                start/re-host, and cross-tab `storage` events stop runs whose state was
+│   │                cleared elsewhere (issue #244) — separate from the per-page DemoHost so a page
+│   │                can offer both demos; see docs/demo.md)
 └── diagnostics-panel (hardware/model/storage reports, diagnostics log browser,
     diagnostic bundle export, project backup/restore, storage management — per-project
     usage, `?verify=1` checksum integrity and admin cache cleanup)

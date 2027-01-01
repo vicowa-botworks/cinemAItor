@@ -39,26 +39,20 @@ export const MOVIE_PAGES = [
     page: "assets",
     title: "Assets",
     route: (s) =>
-      s?.project?.id
-        ? `#/project/${encodeURIComponent(s.project.id)}/assets`
-        : "#/assets",
+      s?.project?.id ? `#/project/${encodeURIComponent(s.project.id)}/assets` : "#/assets",
   },
   {
     page: "storyboard",
     title: "Storyboard",
     route: (s) =>
-      s?.storyboard?.id
-        ? `#/storyboard/${encodeURIComponent(s.storyboard.id)}`
-        : "#/storyboards",
+      s?.storyboard?.id ? `#/storyboard/${encodeURIComponent(s.storyboard.id)}` : "#/storyboards",
   },
   { page: "scenes", title: "Scenes", route: () => "#/scenes" },
   {
     page: "timeline",
     title: "Timeline",
     route: (s) =>
-      s?.timeline?.id
-        ? `#/timeline/${encodeURIComponent(s.timeline.id)}`
-        : "#/timelines",
+      s?.timeline?.id ? `#/timeline/${encodeURIComponent(s.timeline.id)}` : "#/timelines",
   },
 ];
 
@@ -113,9 +107,7 @@ export function loadMovieState() {
     if (!raw) return null;
     const s = JSON.parse(raw);
     if (!s || typeof s !== "object" || !isMoviePage(s.page)) return null;
-    s.doneIds = Array.isArray(s.doneIds)
-      ? s.doneIds.filter((x) => typeof x === "string")
-      : [];
+    s.doneIds = Array.isArray(s.doneIds) ? s.doneIds.filter((x) => typeof x === "string") : [];
     s.scratch = s.scratch && typeof s.scratch === "object" ? s.scratch : {};
     s.navigating = Boolean(s.navigating);
     s.startedAt = typeof s.startedAt === "number" ? s.startedAt : Date.now();

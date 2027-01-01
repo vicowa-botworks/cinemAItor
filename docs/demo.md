@@ -17,19 +17,24 @@ plus a pause at every step boundary.
 
 ## Modules
 
-| Module                                        | What it is                                                                                                                                                                                                                                               |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `frontend/src/components/demo-engine.js`      | `DemoRun` — pure, DOM-free, unit-tested. Runs an ordered list of steps in auto/guided mode and reports everything through an `onEvent` callback.                                                                                                         |
-| `frontend/src/components/demo-runner.js`      | `<demo-runner>` — the Lit control bar: step checklist (with progress + narration), a scrolling "what I'm doing and why" log, Continue/Skip/Stop buttons.                                                                                                 |
-| `frontend/src/components/demo-content.js`     | The demo film **"The Lighthouse"** (script, assets, a role-tagged reference pack, panels, shots, score, timeline plan) plus `demoPreflight` — checks which enabled models cover the film's task types and names the parts that will be skipped.          |
-| `frontend/src/components/demo-movie-state.js` | `localStorage` state + `stage`→`page`/route map for the guided cross-page movie demo: `saveMovieState` / `loadMovieState` / `clearMovieState`, `moviePageForStage`, `routeForMoviePage`, and `nextMoviePage`. Pure, DOM-free (only `localStorage`).      |
-| `frontend/src/components/movie-demo-host.js`  | `MovieDemoHost` mixin — runs the guided movie demo _across_ pages: hosts only the current page's stage segment, auto-navigates to the next page on each boundary, persists progress to `localStorage`, and resumes a stored run when its page is opened. |
-| `frontend/src/components/demo-movie.js`       | `buildMovieDemoSteps` (the full step list, calls the API directly — used by the Projects-page automatic demo) and `movieDemoStepsForPage` (per-page segments for the guided cross-page demo).                                                            |
+| Module                                        | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `frontend/src/components/demo-engine.js`      | `DemoRun` — pure, DOM-free, unit-tested. Runs an ordered list of steps in auto/guided mode and reports everything through an `onEvent` callback.                                                                                                                                                                                                                                                                                                                          |
+| `frontend/src/components/demo-runner.js`      | `<demo-runner>` — the Lit control bar: step checklist (with progress + narration), a scrolling "what I'm doing and why" log, Continue/Skip/Stop buttons.                                                                                                                                                                                                                                                                                                                  |
+| `frontend/src/components/demo-content.js`     | The demo film **"The Lighthouse"** (script, assets, a role-tagged reference pack, panels, shots, score, timeline plan) plus `demoPreflight` — checks which enabled models cover the film's task types and names the parts that will be skipped.                                                                                                                                                                                                                           |
+| `frontend/src/components/demo-movie-state.js` | `localStorage` state + `stage`→`page`/route map for the guided cross-page movie demo: `saveMovieState` / `loadMovieState` / `clearMovieState`, `moviePageForStage`, `routeForMoviePage`, and `nextMoviePage`. Every record carries a **run token** — a run only persists while the stored record still carries its own token, so a demo reset (or another tab's fresh run) makes stale runs refuse to re-save (issue #244, D-0043). Pure, DOM-free (only `localStorage`). |
+| `frontend/src/components/demo-host.js`        | `DemoHost` mixin — the per-page demo entry point; the keep-alive registry (`liveDemoRuns`) that lets the Projects page's automatic movie run survive navigation; and the demo-reset stop mechanism (`DEMO_RESET_EVENT` listeners, `stopAllLiveDemoRuns`, the cross-tab `cinemaitor:demo-reset` storage guard) (issue #244, D-0044).                                                                                                                                       |
+| `frontend/src/components/demo-reset.js`       | `resetDemoData` — deletes everything the full-movie demo created (the demo project, its assets/timelines/scenes/storyboards/panels, and the global assets its generation jobs produced) in foreign-key-safe order.                                                                                                                                                                                                                                                        |
+| `frontend/src/components/movie-demo-host.js`  | `MovieDemoHost` mixin — runs the guided movie demo _across_ pages: hosts only the current page's stage segment, auto-navigates to the next page on each boundary, persists progress to `localStorage`, and resumes a stored run when its page is opened. A demo reset stops the hosted run, aborts an in-flight start/re-host, and a stale run refuses to re-save state a reset cleared (issue #244).                                                                     |
+| `frontend/src/components/demo-movie.js`       | `buildMovieDemoSteps` (the full step list, calls the API directly — used by the Projects-page automatic demo) and `movieDemoStepsForPage` (per-page segments for the guided cross-page demo).                                                                                                                                                                                                                                                                             |
 
 Tests: `frontend/tests/demo-mode.test.js` (content shape, preflight, engine lifecycle + `seed` —
 gated sleep injections, no real timers, no DOM), `demo-movie.test.js` (full step list + per-page
-segments), `demo-movie-state.test.js` (state module over a fake `localStorage`), and
-`demo-movie-host.test.js` (mixin state transitions + navigation).
+segments), `demo-movie-state.test.js` (state module over a fake `localStorage`, run-token
+round-trip), `demo-movie-host.test.js` (mixin state transitions + navigation, the run-token
+persistence guard, and the demo-reset stop), and `demo-keepalive.test.js` (the keep-alive registry
+
+- the demo-reset stop for the automatic demo).
 
 ## The step contract
 
@@ -208,9 +213,11 @@ edits.)
   segment only needs to be told _which earlier steps are already done_.
 - That knowledge is the `localStorage` state (`demo-movie-state.js`):
   `{ page, doneIds, scratch,
-  startedAt }`. `scratch` is the engine's shared scratch object
+  startedAt, token }`. `scratch` is the engine's shared scratch object
   (project/storyboard/scene ids, the panel→shot id map, the placed clip ids, …) that the automatic
   demo threads through a single run; across pages it must survive navigation, so it is persisted.
+  `token` identifies the run that owns the record — a run only writes while the stored record still
+  carries its own token (below).
 - On the next page, `DemoRun` is constructed with `ctx.scratch` restored and a `seed`
   (`{ doneIds }`): the done step ids are pre-marked done and the scratch is in place, so the segment
   resumes exactly where it left off and its idempotent steps reuse the objects the earlier pages
@@ -222,8 +229,35 @@ edits.)
   state's page is that page — seeding the already-done step ids and restoring the scratch, so the
   run resumes exactly where it left off. A _stopped_ (not finished) run stays resumable: its state
   remains in `localStorage`, and opening the page it belongs to picks it back up. When the whole
-  movie is done the state is cleared.
+  movie is done the state is cleared. Every persisted write is guarded by the run token (D-0043): a
+  run whose record was cleared (a demo reset) or replaced (another tab's fresh run) refuses to
+  re-save it, and advancing such a run stops it instead of navigating onto stale objects.
 
 So a user can start the guided movie on the Projects page, stop it midway to inspect a page (or make
 a hand edit), get interrupted, and come back later (same or a fresh tab) — opening the page the run
 is on resumes it where it left off and continues through to the rendered movie.
+
+## Resetting the demo data
+
+The Projects page carries a **Reset demo data** action (a confirm dialog) that deletes everything
+the full-movie demo created — the demo project, its assets, timelines, scenes, storyboards and
+panels, and the global assets its generation jobs produced (`demo-reset.js`, deleted in
+foreign-key-safe order) — so a fresh demo run starts clean.
+
+A reset has to stop every demo run as well, or a run keeps working on (and re-creating) the objects
+it just deleted, and the cleared resume state gets re-saved underneath the reset (issue #244). The
+reset therefore does, in order:
+
+1. stops every parked keep-alive run (`stopAllLiveDemoRuns`) and broadcasts a `demo-reset` window
+   event — both demo mixins listen, stop whatever run they host (guided movie or automatic), drop
+   the keep-alive registry entry under their key, and bump a generation counter, so an in-flight
+   start or re-host that loses the race against the reset aborts instead of coming up after it;
+2. stamps the `cinemaitor:demo-reset` localStorage key — other tabs see the stamp (and the movie
+   state being cleared) through `storage` events and stop their own runs the same way;
+3. clears the saved movie state (`clearMovieState`).
+
+The saved state also carries a **run token** (D-0043): a run persists only while the stored record
+still carries its own token, so even a run that missed every stop signal refuses to re-save the
+cleared record — and advancing such a run stops it instead of navigating onto objects that no longer
+exist. Legacy records without a token keep working (both sides normalize to `""`). After a reset,
+both demo buttons start a fresh run immediately.
