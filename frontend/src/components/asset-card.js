@@ -1,5 +1,6 @@
 import { css, html, LitElement } from "lit";
 import { api } from "../api.js";
+import { formatDurationBadge, previewMediaKind, previewVersionId } from "../asset-preview.js";
 
 export class AssetCard extends LitElement {
   static styles = css`
@@ -19,6 +20,7 @@ export class AssetCard extends LitElement {
     }
 
     .thumb {
+      position: relative;
       width: 100%;
       height: 130px;
       background: linear-gradient(135deg, var(--color-surface-hover),
@@ -36,10 +38,24 @@ export class AssetCard extends LitElement {
       opacity: 0.5;
     }
 
-    .thumb img {
+    .thumb img,
+    .thumb video {
       width: 100%;
       height: 100%;
       object-fit: cover;
+    }
+
+    .duration-badge {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background-color: rgba(0, 0, 0, 0.7);
+      color: #fff;
+      font-size: 11px;
+      line-height: 1.4;
+      pointer-events: none;
     }
 
     .card-content {
@@ -94,40 +110,150 @@ export class AssetCard extends LitElement {
   static properties = {
     asset: { type: Object },
     thumb: { state: true },
+    frame: { state: true },
+    hoverVideo: { state: true },
   };
 
   constructor() {
     super();
     this.asset = null;
     this.thumb = null;
+    this.frame = null;
+    this.hoverVideo = null;
+    // Bumped on every hover stop / preview reset so an in-flight hover load
+    // that settles after the pointer left is revoked instead of shown.
+    this._hoverGeneration = 0;
+    this._hoverPending = false;
+    this._onMouseEnter = () => this._startHover();
+    this._onMouseLeave = () => this._stopHover();
   }
 
   disconnectedCallback() {
     super.disconnectedCallback?.();
-    this._revokeThumb();
+    this._revokeAll();
   }
 
-  _revokeThumb() {
+  updated(changed) {
+    // The <video> only exists after the hoverVideo state rendered; force the
+    // muted property (the attribute alone can lag the autoplay policy) and
+    // start playback.
+    if (changed.has("hoverVideo") && this.hoverVideo) {
+      const video = this.shadowRoot?.querySelector("video.hover-video");
+      if (video) {
+        video.muted = true;
+        video.play().catch(() => {});
+      }
+    }
+  }
+
+  _revokeAll() {
+    this._hoverGeneration++;
+    this.shadowRoot?.querySelector("video.hover-video")?.pause();
     if (this.thumb) {
       URL.revokeObjectURL(this.thumb);
       this.thumb = null;
+    }
+    if (this.frame) {
+      URL.revokeObjectURL(this.frame);
+      this.frame = null;
+    }
+    if (this.hoverVideo) {
+      URL.revokeObjectURL(this.hoverVideo);
+      this.hoverVideo = null;
     }
   }
 
   async _loadThumb() {
     const asset = this.asset;
-    this._revokeThumb();
-    if (!asset || !asset.active_version_id) return;
+    this._revokeAll();
+    if (!asset) return;
+    const kind = previewMediaKind(asset);
+    if (kind === "image") {
+      // Image path unchanged: master preview blob for image/* MIME.
+      if (!asset.active_version_id) return;
+      try {
+        const media = await api.getAssetPreviewUrl(asset.id);
+        // Bail if the card was recycled to a different asset meanwhile.
+        if (!this.isConnected || this.asset !== asset) {
+          URL.revokeObjectURL(media.url);
+          return;
+        }
+        this.thumb = media.type?.startsWith("image/") ? media.url : null;
+      } catch {
+        // No preview available; the placeholder icon stays.
+      }
+      return;
+    }
+    if (kind === "video") {
+      // Resting state: the server-generated frame thumbnail (disk-cached
+      // JPEG) — never the full master. On failure (e.g. no ffmpeg) the
+      // placeholder stays and hover playback still works.
+      const versionId = previewVersionId(asset);
+      if (!versionId) return;
+      const width = this.shadowRoot?.querySelector(".thumb")?.clientWidth ||
+        320;
+      try {
+        const media = await api.getAssetThumbnailUrl(
+          asset.id,
+          versionId,
+          0,
+          width,
+        );
+        if (!this.isConnected || this.asset !== asset) {
+          URL.revokeObjectURL(media.url);
+          return;
+        }
+        this.frame = media.url;
+      } catch {
+        // No thumbnail available; the placeholder icon stays.
+      }
+    }
+  }
+
+  async _startHover() {
+    const asset = this.asset;
+    if (!asset || previewMediaKind(asset) !== "video") return;
+    if (this.hoverVideo) {
+      this.shadowRoot?.querySelector("video.hover-video")?.play()
+        .catch(() => {});
+      return;
+    }
+    if (this._hoverPending) return;
+    const versionId = previewVersionId(asset);
+    if (!versionId) return;
+    this._hoverPending = true;
+    const generation = this._hoverGeneration;
     try {
-      const media = await api.getAssetPreviewUrl(asset.id);
-      // Bail if the card was recycled to a different asset meanwhile.
-      if (!this.isConnected || this.asset !== asset) {
+      // Prefer the small proxy stream; fall back to the master preview.
+      let media;
+      try {
+        media = await api.getAssetProxyUrl(asset.id, versionId);
+      } catch {
+        media = await api.getAssetPreviewUrl(asset.id);
+      }
+      if (
+        generation !== this._hoverGeneration || !this.isConnected ||
+        this.asset !== asset
+      ) {
         URL.revokeObjectURL(media.url);
         return;
       }
-      this.thumb = media.type?.startsWith("image/") ? media.url : null;
+      this.hoverVideo = media.url;
     } catch {
-      // No preview available; the placeholder icon stays.
+      // Neither stream available; the frame/placeholder stays.
+    } finally {
+      this._hoverPending = false;
+    }
+  }
+
+  _stopHover() {
+    // Stop and drop: pause, revoke the blob, remove the <video> on render.
+    // The generation bump also invalidates an in-flight hover load.
+    this._hoverGeneration++;
+    this.shadowRoot?.querySelector("video.hover-video")?.pause();
+    if (this.hoverVideo) {
+      URL.revokeObjectURL(this.hoverVideo);
+      this.hoverVideo = null;
     }
   }
 
@@ -144,16 +270,37 @@ export class AssetCard extends LitElement {
     return date.toLocaleDateString();
   }
 
+  _renderThumb() {
+    const kind = previewMediaKind(this.asset);
+    if (kind === "video") {
+      if (this.hoverVideo) {
+        return html`
+          <video class="hover-video" src=${this.hoverVideo} muted loop
+            playsinline></video>
+        `;
+      }
+      if (this.frame) {
+        return html`<img src=${this.frame} alt=${this.asset.display_name} />`;
+      }
+      return this._thumbPlaceholder();
+    }
+    if (this.thumb) {
+      return html`<img src=${this.thumb} alt=${this.asset.display_name} />`;
+    }
+    return this._thumbPlaceholder();
+  }
+
   render() {
     const a = this.asset;
     if (!a) return null;
+    const badge = formatDurationBadge(a.duration_seconds);
 
     return html`
-      <div class="card" @click=${this._click}>
+      <div class="card" @click=${this._click}
+        @mouseenter=${this._onMouseEnter} @mouseleave=${this._onMouseLeave}>
         <div class="thumb">
-          ${this.thumb
-            ? html`<img src=${this.thumb} alt=${a.display_name} />`
-            : this._thumbPlaceholder()}
+          ${this._renderThumb()}
+          ${badge ? html`<span class="duration-badge">${badge}</span>` : ""}
         </div>
         <div class="card-content">
           <div class="card-title">${a.display_name}</div>

@@ -93,7 +93,10 @@ app-root (main router)
 ├── project-detail (project settings, edit, delete; shows the project's template)
 │   └── project-form (edit)
 ├── asset-list (global library + per-project via #/project/:id/assets; Generate panel)
-│   ├── asset-card (tile with lazy blob-preview thumbnail)
+│   ├── asset-card (tile with lazy blob-preview thumbnail; video cards route on
+│   │              `preview_mime_type` to the cached thumbnail frame at rest, muted
+│   │              hover-play (proxy preferred, master fallback), and an `m:ss`
+│   │              duration badge — see docs/assets.md "Video playback duration")
 │   ├── asset-form (create metadata-only asset)
 │   ├── asset-upload (create + raw-bytes streaming file upload → first version)
  │   ├── asset-generate (prompt-based generation: new image/video asset OR new versions of an

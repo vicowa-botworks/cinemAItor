@@ -70,6 +70,36 @@ uploads/proxies/exports or metadata without a `job_id`):
   each side's provenance ("—" for non-generated versions); `differs` highlighting makes
   settings-driven differences between two candidates stand out.
 
+### Video playback duration
+
+Video versions carry a playback duration in seconds in the version's `technical_metadata_json` under
+`video.duration_seconds` — the same nested-block convention the audio analysis metadata uses
+(`audio`). The contract (from `probeMediaDuration`, `backend/src/services/audio_info.ts`): `null`
+means unknown — no ffprobe, probe failure — and is never zero.
+
+- **Captured at write time** — raw uploads (`POST /assets/:id/upload`), version registration
+  (`POST /assets/:id/versions`), and generated job candidates (the runner merges the duration into
+  the generation provenance) all probe the stored file when the version's MIME is `video/*`. A
+  successful probe is merged under `video.duration_seconds`, preserving every other metadata block
+  (`X-Technical-Metadata`, generation provenance, `audio`).
+- **Lazy backfill on read** — `GET /api/v1/assets` and `GET /api/v1/assets/:id` resolve the duration
+  of the preview version (`preview_version_id ?? active_version_id`): the persisted value when there
+  is one, otherwise a single probe of the stored file whose result is persisted on the version, so
+  later reads need no probe. This backfills versions created before the capture existed. Only
+  successful probes are persisted — a host without ffmpeg retries on the next read instead of
+  freezing an "unknown" marker. Probes run sequentially within a list request: the backfill is a
+  one-time cost per version and a list load never spawns concurrent ffprobe processes.
+- **Payload fields** — list and detail responses carry two extra fields per asset:
+  `preview_mime_type` (the preview version's MIME type; null when the asset has no version) and
+  `duration_seconds` (null = unknown). The card-side routing and badge format live in the pure,
+  unit-tested helpers `frontend/src/asset-preview.js` (`previewMediaKind`, `previewVersionId`,
+  `formatDurationBadge`).
+- **UI** — an asset library video card shows the thumbnail endpoint's frame at rest (disk-cached
+  JPEG, no per-card master download), muted looping hover playback (the version's proxy stream when
+  one exists, the master preview as fallback; blob URLs revoked on leave and on disconnect), and an
+  `m:ss` (`h:mm:ss` past one hour) duration badge that stays hidden when the duration is unknown —
+  never a wrong value. Image card behavior is unchanged.
+
 ### Version comparison (UI)
 
 The Asset Detail **Versions** section supports picking two versions for an A/B comparison:
@@ -103,7 +133,7 @@ The Asset Detail **Versions** section supports picking two versions for an A/B c
 ## Thumbnails
 
 - `GET .../thumbnail` generates a small JPEG of a version for quick visual previews (the timeline
-  editor's film strips):
+  editor's film strips and the asset library's video cards):
   - **Video**: one frame at `?at=<seconds>` (default `0`), input-seeked (`-ss` before `-i`) so any
     seek point costs the same sub-second extraction; the request time is quantized to 100 ms.
   - **Image**: scaled down to `?w=<width>` px (clamped 64..1280, default 320, height kept
@@ -226,7 +256,9 @@ buffers the whole file in memory (chunked streaming, constant memory while hashi
 - `X-Upload-Notes` (optional): percent-encoded version notes
 - `X-Technical-Metadata` (optional, percent-encoded JSON, `/assets/:id/upload` only): merged under
   the version's `technical_metadata_json`. The 3D view-export flow uses it for `provenance` metadata
-  on derived image versions (see `docs/3d.md`).
+  on derived image versions (see `docs/3d.md`). Video uploads additionally have their playback
+  duration captured automatically and merged under `video.duration_seconds` (see
+  [Video playback duration](#video-playback-duration)).
 
 The same protocol is used by `POST /api/v1/audio/upload` and the raw path of
 `POST /api/v1/audio/assets/:id/versions` (which additionally accepts `X-Asset-Type`,
