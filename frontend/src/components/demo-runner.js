@@ -69,6 +69,9 @@ export class DemoRunner extends LitElement {
     this._phase = run.finished
       ? run.failed ? "failed" : run.stopped ? "stopped" : "done"
       : "running";
+    // A parked blocked step (issue #246) re-adopts with its decision footer —
+    // Continue/Skip/Stop — not as a silent in-flight run.
+    this._paused = run.awaitingDecision === true;
     const log = [
       {
         key: "start",
@@ -93,7 +96,8 @@ export class DemoRunner extends LitElement {
           live = ` ✗ failed: ${s.error ?? ""}`;
           break;
         case "running":
-          text = "Running — watching the job…";
+          text = "Running — watching the job…" +
+            (s.note ? ` ${s.note}` : "");
           break;
         case "ready":
           text = "Ready.";
@@ -372,7 +376,9 @@ export class DemoRunner extends LitElement {
           ? html`
             <div class="footer">
               <span
-                class="hint">Edit anything above — the prompt, the settings — then continue. Or skip this step.</span>
+                class="hint">${this._runRef?.awaitingDecision
+                  ? "Paused — this generation needs your decision: free up VRAM (or approve the CPU path), then continue. Or skip this step."
+                  : "Edit anything above — the prompt, the settings — then continue. Or skip this step."}</span>
               <span class="spacer"></span>
               <button class="btn btn-danger" @click=${() => this._emit("stop")}>Stop</button>
               <button class="btn" @click=${() => this._emit("skip")}>Skip</button>

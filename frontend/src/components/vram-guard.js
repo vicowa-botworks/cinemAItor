@@ -133,6 +133,19 @@ export const VramGuard = (superClass) =>
     }
 
     /**
+     * Public entry for hosts that mediate a VRAM decision outside
+     * `resolveVramDevice` (issue #246 — the movie demo's generation steps):
+     * opens the #198 choice dialog and resolves the user's decision. Same
+     * contract as `_openVramDialog`.
+     * @param {{backend?: string, vram_requirement_mb?: number|null}} model
+     * @param {{requirementMb?: number|null, freeMb?: number|null, gpuModel?: string|null}} check
+     * @returns {Promise<"cpu" | "cuda" | "cancel">}
+     */
+    requestVramChoice(model, check) {
+      return this._openVramDialog(model, check);
+    }
+
+    /**
      * Open the VRAM choice dialog for a model that is short on VRAM and wait
      * for the user's decision. Shared by the interactive path and the demo
      * (vramBypass) "freed but still short" fallback, so a low-VRAM generation

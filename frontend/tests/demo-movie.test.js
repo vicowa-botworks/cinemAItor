@@ -1,5 +1,6 @@
 import { describe, it } from "jsr:@std/testing/bdd";
 import { assert, assertEquals } from "jsr:@std/assert";
+import { api } from "../src/api.js";
 import {
   buildMovieDemoSteps,
   movieDemoSegments,
@@ -701,6 +702,238 @@ describe("buildMovieDemoSteps", () => {
       b.api.created.renders[0].preset_id,
       DEMO_FILM.timeline.render_preset,
     );
+  });
+});
+
+// ---- movie-demo VRAM device resolution (issue #246) -------------------------
+
+// A local_cli model with a 4 GiB requirement that stays short after the demo's
+// force-free — demoVramDevice then returns { blocked: true, ... } and the
+// generation step must not queue silently on the CPU (the December defect).
+const LOCAL_MODEL = { id: 10, backend: "local_cli", vram_requirement_mb: 4096 };
+const SHORT_GPU = { hardware: { gpu: { vram_mb: 16384, vram_used_mb: 14336, model: "Test GPU" } } };
+
+const origGetHardware = api.getModelsHardware;
+const origFreeVram = api.freeVramUnload;
+function installShortGpu() {
+  // 2 GiB free < 4 GiB needed; freeVramUnload frees nothing (freed=false), so
+  // demoVramDevice gives up immediately instead of polling the unload.
+  api.getModelsHardware = async () => SHORT_GPU;
+  api.freeVramUnload = async () => ({});
+}
+function restoreHardware() {
+  api.getModelsHardware = origGetHardware;
+  api.freeVramUnload = origFreeVram;
+}
+
+function makeLocalModelApi(overrides = {}) {
+  return makeApi({
+    async getModel() {
+      return LOCAL_MODEL;
+    },
+    ...overrides,
+  });
+}
+
+describe("movie-demo VRAM device resolution", () => {
+  it("an asset step parks when VRAM is short and no host can ask", async () => {
+    installShortGpu();
+    try {
+      const apiMock = makeLocalModelApi();
+      const steps = buildMovieDemoSteps({}, makePreflight());
+      const ctx = {
+        host: {}, // no requestVramChoice — nobody to ask
+        api: apiMock,
+        scratch: { project: { id: "p1", name: "x" } },
+      };
+      const s = step(steps, `assets-${DEMO_FILM.assets[0].slug}`);
+      await s.prepare(ctx);
+      const work = await s.execute(ctx);
+      assertEquals(work.kind, "blocked", "the run parks instead of queueing");
+      assert(
+        typeof work.note === "string" && work.note.length > 0,
+        "the park carries the explanation",
+      );
+      assertEquals(
+        apiMock.created.assetGenerations.length,
+        0,
+        "nothing is queued without a decision (issue #246)",
+      );
+    } finally {
+      restoreHardware();
+    }
+  });
+
+  it("a disconnected host that cannot render the dialog still parks", async () => {
+    installShortGpu();
+    try {
+      let asked = 0;
+      const apiMock = makeLocalModelApi();
+      const steps = buildMovieDemoSteps({}, makePreflight());
+      const ctx = {
+        host: {
+          isConnected: false, // the page is away — the dialog cannot render
+          async requestVramChoice() {
+            asked += 1;
+            return "cuda";
+          },
+        },
+        api: apiMock,
+        scratch: { project: { id: "p1", name: "x" } },
+      };
+      const s = step(steps, `assets-${DEMO_FILM.assets[0].slug}`);
+      await s.prepare(ctx);
+      const work = await s.execute(ctx);
+      assertEquals(work.kind, "blocked");
+      assertEquals(asked, 0, "the dialog is never offered to a dead page");
+      assertEquals(apiMock.created.assetGenerations.length, 0);
+    } finally {
+      restoreHardware();
+    }
+  });
+
+  it("the dialog's cuda choice queues the generation on the GPU", async () => {
+    installShortGpu();
+    try {
+      const asked = [];
+      const apiMock = makeLocalModelApi();
+      const steps = buildMovieDemoSteps({}, makePreflight());
+      const ctx = {
+        host: {
+          isConnected: true,
+          async requestVramChoice(model, check) {
+            asked.push({ model, check });
+            return "cuda";
+          },
+        },
+        api: apiMock,
+        scratch: { project: { id: "p1", name: "x" } },
+      };
+      const s = step(steps, `assets-${DEMO_FILM.assets[0].slug}`);
+      await s.prepare(ctx);
+      const work = await s.execute(ctx);
+      assertEquals(work.kind, "jobs");
+      assertEquals(apiMock.created.assetGenerations[0].device, "cuda");
+      assertEquals(asked.length, 1);
+      assertEquals(asked[0].model, LOCAL_MODEL);
+      assert(asked[0].check && typeof asked[0].check === "object");
+    } finally {
+      restoreHardware();
+    }
+  });
+
+  it("the dialog's cpu choice queues with device=cpu, explicitly approved", async () => {
+    installShortGpu();
+    try {
+      const apiMock = makeLocalModelApi();
+      const steps = buildMovieDemoSteps({}, makePreflight());
+      const ctx = {
+        host: {
+          isConnected: true,
+          async requestVramChoice() {
+            return "cpu";
+          },
+        },
+        api: apiMock,
+        scratch: { project: { id: "p1", name: "x" } },
+      };
+      const s = step(steps, `assets-${DEMO_FILM.assets[0].slug}`);
+      await s.prepare(ctx);
+      const work = await s.execute(ctx);
+      assertEquals(work.kind, "jobs");
+      assertEquals(apiMock.created.assetGenerations[0].device, "cpu");
+    } finally {
+      restoreHardware();
+    }
+  });
+
+  it("the dialog's cancel choice settles the step as skipped", async () => {
+    installShortGpu();
+    try {
+      const apiMock = makeLocalModelApi();
+      const steps = buildMovieDemoSteps({}, makePreflight());
+      const ctx = {
+        host: {
+          isConnected: true,
+          async requestVramChoice() {
+            return "cancel";
+          },
+        },
+        api: apiMock,
+        scratch: { project: { id: "p1", name: "x" } },
+      };
+      const s = step(steps, `assets-${DEMO_FILM.assets[0].slug}`);
+      await s.prepare(ctx);
+      const work = await s.execute(ctx);
+      assertEquals(work.kind, "skipped");
+      assert(typeof work.note === "string" && work.note.length > 0);
+      assertEquals(apiMock.created.assetGenerations.length, 0);
+    } finally {
+      restoreHardware();
+    }
+  });
+
+  it("the poll narrates the runner's live device from runner.log events", async () => {
+    const apiMock = makeApi({
+      async getJob(jobId) {
+        return { id: jobId, status: "running", progress: 30 };
+      },
+      async listJobEvents() {
+        return [
+          { event_type: "runner.log", message: "loading weights…" },
+          {
+            event_type: "runner.log",
+            // The exact forwarding format of adapters.ts formatRunnerStatus.
+            message: "device=cpu, free_vram_gib=1.2",
+          },
+        ];
+      },
+    });
+    const steps = buildMovieDemoSteps({}, makePreflight());
+    const ctx = {
+      host: {},
+      api: apiMock,
+      scratch: { project: { id: "p1", name: "x" } },
+    };
+    const s = step(steps, `assets-${DEMO_FILM.assets[0].slug}`);
+    await s.prepare(ctx);
+    const work = await s.execute(ctx);
+    assertEquals(work.kind, "jobs");
+    const state = await s.poll(ctx, work);
+    assertEquals(state.done, undefined);
+    assertEquals(state.progress, 30);
+    assert(typeof state.note === "string");
+    assert(state.note.includes("device=cpu"), state.note);
+    assert(state.note.includes("CPU"), state.note);
+    assert(state.note.includes("1.2"), state.note);
+  });
+
+  it("a cuda runner status narrates without the CPU warning", async () => {
+    const apiMock = makeApi({
+      async getJob(jobId) {
+        return { id: jobId, status: "running", progress: 30 };
+      },
+      async listJobEvents() {
+        return [
+          {
+            event_type: "runner.log",
+            message: "device=cuda, free_vram_gib=9.4",
+          },
+        ];
+      },
+    });
+    const steps = buildMovieDemoSteps({}, makePreflight());
+    const ctx = {
+      host: {},
+      api: apiMock,
+      scratch: { project: { id: "p1", name: "x" } },
+    };
+    const s = step(steps, `assets-${DEMO_FILM.assets[0].slug}`);
+    await s.prepare(ctx);
+    const work = await s.execute(ctx);
+    const state = await s.poll(ctx, work);
+    assert(state.note.includes("device=cuda"), state.note);
+    assert(!state.note.includes("CPU"), state.note);
   });
 });
 
