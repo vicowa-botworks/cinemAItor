@@ -178,10 +178,16 @@ export function generatePanelPreview(
   );
   if (!prompt) throw badRequest("Panel has no prompt");
 
+  // The storyboard's project scopes the model defaults (pickModel) and is
+  // stamped on the job (#245): every other creative job path records its
+  // project, and consumers discover a job's assets through the project's
+  // job listing — a panel-preview job without project_id leaks its global
+  // preview asset on demo reset.
+  const storyboard = getStoryboard(panel.storyboard_id, userId, "read");
   const model = pickModel(
     "text_to_image",
     options.model_id,
-    getStoryboard(panel.storyboard_id, userId, "read")?.project_id,
+    storyboard?.project_id,
   );
 
   // Target asset: one image asset per panel, created on first use.
@@ -216,6 +222,7 @@ export function generatePanelPreview(
     job_type: "text_to_image",
     model_id: model.id,
     asset_id: asset.id,
+    project_id: storyboard?.project_id,
     prompt_text: prompt.content,
     seed: options.seed,
     settings: {
