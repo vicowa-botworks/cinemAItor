@@ -281,6 +281,7 @@ describe("vram_free routes", () => {
       const body = (await res.json()) as {
         platform: string | null;
         gpu: unknown;
+        gpu_telemetry: string | null;
         cinemaitor_mb: number;
         other_mb: number;
         detected_at: string;
@@ -288,6 +289,15 @@ describe("vram_free routes", () => {
       assert(typeof body.detected_at === "string");
       assert(typeof body.cinemaitor_mb === "number");
       assert(typeof body.other_mb === "number");
+      // Issue #253 / D-0049: the telemetry mirror is always present; null
+      // exactly when no GPU was detected. The test env has no NVIDIA GPU
+      // (like cinemaitor_mb === 0 below); a GPU-present env would carry
+      // "nvml"/"cuda"/"device".
+      assert(
+        body.gpu_telemetry === null ||
+          ["nvml", "cuda", "device"].includes(body.gpu_telemetry),
+      );
+      if (body.gpu === null) assertEquals(body.gpu_telemetry, null);
       // No local_cli job is in flight in the test env, so none of the used
       // VRAM is ours.
       assertEquals(body.cinemaitor_mb, 0);
@@ -334,6 +344,8 @@ describe("vram_free routes", () => {
       assertEquals(res.status, 200);
       const body = (await res.json()) as {
         platform: string;
+        gpu: unknown;
+        gpu_telemetry: string | null;
         services: Array<{ kind: string; endpoint: string; unloadable: boolean }>;
         holders: Array<{ kind: string; pids: number[]; vram_mb: number }>;
         detected_at: string;
@@ -341,6 +353,13 @@ describe("vram_free routes", () => {
       assert(typeof body.platform === "string");
       assert(Array.isArray(body.services));
       assert(typeof body.detected_at === "string");
+      // Issue #253 / D-0049: gpu_telemetry mirrors the hardware probe and is
+      // null exactly when no GPU was detected (the test env has none).
+      assert(
+        body.gpu_telemetry === null ||
+          ["nvml", "cuda", "device"].includes(body.gpu_telemetry),
+      );
+      if (body.gpu_telemetry === null) assertEquals(body.gpu, null);
       for (const svc of body.services) {
         assert(svc.kind === "comfyui" || svc.kind === "llama-server");
         assert(typeof svc.unloadable === "boolean");

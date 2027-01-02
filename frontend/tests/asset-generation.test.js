@@ -14,6 +14,7 @@ import {
   sizePreview,
   slugify,
   validateGenerationForm,
+  vramHoldersMeasurable,
   vramPreCheck,
   vramSufficient,
 } from "../src/components/asset-generation.js";
@@ -311,6 +312,33 @@ describe("vramSufficient", () => {
       }),
       true,
     );
+  });
+});
+
+describe("vramHoldersMeasurable", () => {
+  // Issue #253 / D-0049: holder attribution (the report's holders list and
+  // the /vram-held split) is NVML-only — measurable only when nvidia-smi
+  // answered. On an NVML-dead host an empty list means "unmeasurable".
+
+  it("is true only for nvml telemetry", () => {
+    assertEquals(vramHoldersMeasurable({ gpu_telemetry: "nvml" }), true);
+  });
+
+  it("is false on cuda/device telemetry hosts (NVML dead)", () => {
+    assertEquals(vramHoldersMeasurable({ gpu_telemetry: "cuda" }), false);
+    assertEquals(vramHoldersMeasurable({ gpu_telemetry: "device" }), false);
+  });
+
+  it("is false when no GPU was detected (null telemetry)", () => {
+    assertEquals(vramHoldersMeasurable({ gpu_telemetry: null }), false);
+  });
+
+  it("is false for a missing report or a missing field (fail-closed)", () => {
+    // A missing report or an older backend without the field must read as
+    // unmeasurable, never as "nothing holds VRAM".
+    assertEquals(vramHoldersMeasurable(null), false);
+    assertEquals(vramHoldersMeasurable(undefined), false);
+    assertEquals(vramHoldersMeasurable({}), false);
   });
 });
 

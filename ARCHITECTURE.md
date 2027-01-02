@@ -437,10 +437,14 @@ server.ts (entry point)
      │   │   up to its `--models-preset` router → /models/unload; remote endpoints never appear).
      │   │   The report also carries a `holders` breakdown (services/runner_registry.ts names this
      │   │   app's own generation-runner PIDs, registered by the local_cli adapter) — named
-     │   │   cinemaitor / llama / comfyui / other rows with summed used_mb; GET /vram-held projects
-     │   │   it as {own, other, holders[]}, which the vram-guard uses to suppress the OOM dialog
+     │   │   cinemaitor / other rows with summed used_mb; GET /vram-held projects it as
+     │   │   {cinemaitor_mb, other_mb}, which the vram-guard uses to suppress the OOM dialog
      │   │   when the deficit is held entirely by this app's own in-flight/queued GPU job (the
-     │   │   runner serializes GPU jobs anyway). /vram-unload (GET settings / PATCH admin),
+     │   │   runner serializes GPU jobs anyway). Both reports carry `gpu_telemetry` (mirror of
+     │   │   the hardware probe's telemetry, D-0048): attribution needs NVML, so on a cuda/device
+     │   │   host an empty holder list means "unmeasurable", not "nothing holds VRAM" — the guard
+     │   │   keeps the dialog and the panel says "unmeasurable" (issue #253, D-0049).
+     │   │   /vram-unload (GET settings / PATCH admin),
      │   │   /vram-unload/free (POST, free one or all);
      │   │   vram_unload.* settings rows (master enabled default OFF + per-target toggles)
      │   ├── Task-type normalization: the canonical task types use underscores, but every

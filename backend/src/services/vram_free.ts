@@ -1,4 +1,4 @@
-import { detectHardware, parseNvidiaSmiMemory, runCommand } from "./hardware.ts";
+import { detectHardware, type GpuInfo, parseNvidiaSmiMemory, runCommand } from "./hardware.ts";
 import { isRunnerPid, runnerPidList } from "./runner_registry.ts";
 import { getVramUnloadSettings } from "../db/vram_unload_settings.ts";
 
@@ -58,6 +58,14 @@ export interface VramHolderInfo {
 export interface VramServicesReport {
   platform: string;
   gpu: { model: string | null; total_mb: number | null; used_mb: number | null } | null;
+  /**
+   * How hardware detection established the GPU (issue #253, D-0049): mirrors
+   * `GpuInfo.telemetry`; `null` when no GPU was detected. Holder attribution
+   * (and service detection, which shares `gpuProcesses()`) is measurable only
+   * for `"nvml"` — an empty `holders` list on a `"cuda"`/`"device"` host means
+   * "unmeasurable", not "nothing holds VRAM".
+   */
+  gpu_telemetry: GpuInfo["telemetry"] | null;
   services: VramServiceInfo[];
   /** GPU PIDs that are neither ComfyUI nor llama, grouped by ownership. */
   holders: VramHolderInfo[];
@@ -115,11 +123,13 @@ interface GpuProc {
   cmdline: string;
 }
 
-// NVML-only by necessity (issue #247 residual): per-PID attribution has no
-// CUDA-side equivalent, so on an NVML-dead host this report stays empty even
-// when hardware detection proves the GPU present (telemetry "cuda"/"device").
-// The device-wide totals/used below flow from the hardware probe; holder
-// enumeration does not. Follow-up issue filed on the ticket.
+// NVML-only by necessity (issue #247 residual, resolved by surfacing in #253 /
+// D-0049): per-PID attribution has no CUDA-side equivalent — the driver exposes
+// no per-process memory accounting outside NVML — so on an NVML-dead host this
+// list stays empty even when hardware detection proves the GPU present
+// (telemetry "cuda"/"device"). The device-wide totals/used below flow from the
+// hardware probe; holder enumeration does not. Consumers read the report's
+// `gpu_telemetry` field to tell "unmeasurable" from "nothing holds VRAM".
 async function gpuProcesses(): Promise<GpuProc[]> {
   const out = await runCommand("nvidia-smi", [
     "--query-compute-apps=pid,used_memory",
@@ -276,6 +286,9 @@ async function detectVramServicesFresh(): Promise<VramServicesReport> {
         used_mb: hardware.gpu.vram_used_mb,
       }
       : null,
+    // Same probe result that fills `gpu` above (issue #253 / D-0049): the gpu
+    // summary and the telemetry state always describe one detection.
+    gpu_telemetry: hardware.gpu?.telemetry ?? null,
     services,
     holders,
     detected_at: new Date().toISOString(),
@@ -306,6 +319,9 @@ export async function detectVramServices(force = false): Promise<VramServicesRep
 export interface VramHeldStatus {
   platform: string;
   gpu: { model: string | null; total_mb: number | null; used_mb: number | null } | null;
+  /** Mirrors the report's `gpu_telemetry` (issue #253 / D-0049): holder
+   *  attribution is measurable only for `"nvml"`; `null` = no GPU detected. */
+  gpu_telemetry: GpuInfo["telemetry"] | null;
   /** VRAM held by this backend's own local_cli runner children (MB). */
   cinemaitor_mb: number;
   /** VRAM held by unrelated processes (MB). */
@@ -320,6 +336,7 @@ export async function vramHeldStatus(force = false): Promise<VramHeldStatus> {
   return {
     platform: report.platform,
     gpu: report.gpu,
+    gpu_telemetry: report.gpu_telemetry,
     cinemaitor_mb: sum("cinemaitor"),
     other_mb: sum("other"),
     detected_at: report.detected_at,

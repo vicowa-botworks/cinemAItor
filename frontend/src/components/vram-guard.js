@@ -1,6 +1,12 @@
 import { html } from "lit";
 import { api } from "../api.js";
-import { formatGb, hardwareOf, vramPreCheck, vramSufficient } from "./asset-generation.js";
+import {
+  formatGb,
+  hardwareOf,
+  vramHoldersMeasurable,
+  vramPreCheck,
+  vramSufficient,
+} from "./asset-generation.js";
 import "./vram-choice-dialog.js";
 
 /**
@@ -170,6 +176,13 @@ export const VramGuard = (superClass) =>
     async _isVramHeldByOurs(model, check) {
       try {
         const held = await api.getModelsVramHeld();
+        // Attribution unavailable (issue #253, D-0049): on an NVML-dead host
+        // (gpu_telemetry "cuda"/"device") the holder split comes back empty
+        // even when processes hold VRAM — that means "unmeasurable", never
+        // "the GPU is free of our jobs". Fall through to the dialog (the safe
+        // side); the arithmetic below already yields false for an empty split,
+        // and this check pins the contract against future split changes.
+        if (!vramHoldersMeasurable(held)) return false;
         const cineMb = held?.cinemaitor_mb ?? 0;
         const freeMb = check.freeMb ?? 0;
         const requirementMb = model?.vram_requirement_mb ?? 0;

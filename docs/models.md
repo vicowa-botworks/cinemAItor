@@ -176,12 +176,19 @@ job instead of always forcing a CPU fallback.
 
   Beyond the unloadable targets, the report carries a `holders` array — a named breakdown of _who_
   is holding the free VRAM, aggregated from every `nvidia-smi` compute-app process:
-  `{label, used_mb}` rows for `cinemaitor` (this app's own generation runner — its PID is known
+  `{kind, pids, vram_mb}` rows for `cinemaitor` (this app's own generation runner — its PID is known
   because the local_cli adapter registers the spawned child into an in-memory registry, see
-  `services/runner_registry.ts`), `llama`, `comfyui`, and `other` (anything else, e.g. a browser
-  with GPU compositing or another app). A row's `used_mb` is the summed per-PID `nvidia-smi` memory;
-  a holder that holds VRAM but has no running process (e.g. a freshly exited runner) is absent, so
-  `holders` reflects only live holders.
+  `services/runner_registry.ts`) and `other` (anything else, e.g. a browser with GPU compositing or
+  another app). A row's `vram_mb` is the summed per-PID `nvidia-smi` memory; a holder that holds
+  VRAM but has no running process (e.g. a freshly exited runner) is absent, so `holders` reflects
+  only live holders.
+
+  Both reports also carry `gpu_telemetry` (issue #253, D-0049) — a mirror of the hardware probe's
+  `telemetry` (above; `null` when no GPU was detected). Detection and holder attribution need NVML
+  (`nvidia-smi`): on a host where it is dead (`"cuda"`/`"device"` telemetry, D-0048) these lists
+  come back empty even when processes hold VRAM, so an empty `holders`/`services` there means
+  **unmeasurable**, not "nothing holds VRAM" — consumers gate on `gpu_telemetry === "nvml"` before
+  reading an empty list as "none".
 - **Freeing** (`POST .../vram-unload/free`): `comfyui` → `POST /free {"unload_models": true}`;
   `llama` → `GET /v1/models` (loaded models) then `POST /models/unload` per loaded model. An
   optional `{targets}` body restricts which services are freed. Each target reports `{ok, error?}`
@@ -189,26 +196,30 @@ job instead of always forcing a CPU fallback.
 - **Settings** (`GET`/`PATCH .../vram-unload`, admin for the write): the `vram_unload.` settings
   rows — `enabled` (master, **off** by default) plus per-target `comfyui`/`llama` toggles (on by
   default). No migration is needed (the settings table is key/value).
-- **VRAM holders / queue-aware guard** (`GET .../vram-held`): a read-only view of the `holders`
-  breakdown, `{platform, gpu, own, other, holders}`, where `own` is the summed VRAM held by this
-  app's generation runner and `other` is everything else. The vram-guard uses it to stay
-  _queue-aware_: when a local_cli job's free VRAM is below its `vram_requirement_mb` but the deficit
-  is held **entirely by this app's own VRAM** (`other === 0` and `own` covers the gap), the guard
-  suppresses the OOM dialog and starts the job on the GPU anyway — the runner's GPU slot
-  (`JOB_CONCURRENCY_GPU`, default 1) already serializes GPU generations, so the new job simply
-  queues behind the running one and gets full VRAM when it starts. If any of the deficit is held by
-  _another_ process, the dialog still appears (freeing VRAM or starting on CPU is the only safe
-  option). A failed `vram-held` probe degrades to the old dialog behavior.
+- **VRAM holders / queue-aware guard** (`GET .../vram-held`): a read-only view of the holder split —
+  `{platform, gpu, gpu_telemetry, cinemaitor_mb, other_mb, detected_at}`, where `cinemaitor_mb` is
+  the summed VRAM held by this app's generation runner and `other_mb` everything else. The
+  vram-guard uses it to stay _queue-aware_: when a local_cli job's free VRAM is below its
+  `vram_requirement_mb` but the deficit is held **entirely by this app's own VRAM**
+  (`other_mb === 0` and `cinemaitor_mb` covers the gap), the guard suppresses the OOM dialog and
+  starts the job on the GPU anyway — the runner's GPU slot (`JOB_CONCURRENCY_GPU`, default 1)
+  already serializes GPU generations, so the new job simply queues behind the running one and gets
+  full VRAM when it starts. If any of the deficit is held by _another_ process, the dialog still
+  appears (freeing VRAM or starting on CPU is the only safe option). A failed `vram-held` probe
+  degrades to the old dialog behavior — and so does an unattributable one: on a `"cuda"`/`"device"`
+  host (`gpu_telemetry`) the split is always empty, so the guard never reads it as "the GPU is free
+  of our jobs" and keeps the dialog (issue #253, D-0049).
 - **Trigger**: the vram-guard's live low-VRAM probe, when a local_cli job's free VRAM is below its
   `vram_requirement_mb`, silently calls the free endpoint (only if `enabled`) and re-probes; if the
   model now fits it starts on the GPU, otherwise the existing VRAM dialog appears. Disabled = the
   previous behavior, unchanged.
 - **UI**: the Model Manager's **VRAM auto-unload** panel (admin) lists the detected local services
-  with their live VRAM/loaded models, per-target toggles, a master switch, and a "Free now" button.
-  It renders only when at least one local service is detected, with a Refresh to re-probe. A
-  non-admin **VRAM holders** panel (always visible when a GPU is present) shows the live own/other
-  split as chips (e.g. `cinemaitor 3.2GB · other 1.0GB · free 8.0GB / 24.0GB`), so the user can see
-  whether the app's own running job or some external process is holding the VRAM.
+  with their live VRAM/loaded models, per-target toggles, a master switch, and a "Free now" button,
+  plus the holder breakdown ("In use:" chips — `this app` / `other` with summed MB). On a host where
+  `nvidia-smi` is dead (`gpu_telemetry` `"cuda"`/`"device"`, issue #253) an empty holder list
+  renders as **unmeasurable (nvidia-smi unavailable)** instead of "none", and the empty services
+  state says GPU service detection is unavailable there — never "there's nothing to free on this
+  machine". A Refresh re-probes live.
 
 ## Behavior
 
@@ -284,8 +295,10 @@ job instead of always forcing a CPU fallback.
 
   The probe never throws and does not slow a GPU-less host: it runs only when NVML failed AND
   presence was established (two directory reads). The pre-generation VRAM guard acts on these
-  numbers through the existing shape. Residual: the vram-unload per-PID holder attribution stays
-  NVML-only (no CUDA-side equivalent) — filed as a follow-up issue.
+  numbers through the existing shape. Residual (issue #253, resolved by D-0049): the vram-unload
+  per-PID holder attribution stays NVML-only — the driver has no per-process memory accounting
+  outside NVML — so both vram reports carry `gpu_telemetry` and consumers treat an empty holder list
+  on a `"cuda"`/`"device"` host as unmeasurable, never as "nothing holds VRAM".
 - **Requirement warnings**: each enabled model is compared against detected hardware (VRAM / total
   RAM / missing dependencies) and reported by `/api/v1/models/hardware`. A model declaring a 0 MB
   VRAM requirement (e.g. a `local_cli` runner that calls a remote API) needs no GPU and never gets a

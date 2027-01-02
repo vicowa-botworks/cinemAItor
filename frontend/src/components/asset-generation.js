@@ -215,6 +215,22 @@ export function vramSufficient(model, hardware) {
 }
 
 /**
+ * Whether a VRAM holder report (`GET /vram-held` or `/vram-unload/services`)
+ * supports per-PID holder attribution (issue #253, D-0049): only when NVML
+ * answered (`gpu_telemetry === "nvml"`). On an NVML-dead host (telemetry
+ * `"cuda"`/`"device"`) the report's holder lists come back empty even when
+ * processes hold VRAM — there an empty list means "unmeasurable", not
+ * "nothing holds VRAM". A missing report or missing field is also
+ * unmeasurable (fail-closed: consumers fall through to the safe side, the
+ * VRAM choice dialog).
+ * @param {object|null|undefined} report
+ * @returns {boolean}
+ */
+export function vramHoldersMeasurable(report) {
+  return report?.gpu_telemetry === "nvml";
+}
+
+/**
  * Format a megabyte count as a short GB label for the VRAM dialog ("50.0 GB").
  * Unknown values render as "?".
  * @param {number|null|undefined} mb

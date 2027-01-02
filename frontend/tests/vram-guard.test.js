@@ -20,18 +20,29 @@ const MODEL = { backend: "local_cli", vram_requirement_mb: 4096 };
 
 const origGetHardware = api.getModelsHardware;
 const origFreeVram = api.freeVramUnload;
+const origGetHeld = api.getModelsVramHeld;
 function stubHardware(totalMb, usedMb, model = "Test GPU") {
   return {
     hardware: { gpu: { vram_mb: totalMb, vram_used_mb: usedMb, model } },
   };
 }
-function install(getHardware, freeVram) {
+/** A /vram-held stub (issue #253): telemetry state + the cinemaitor split. */
+function stubHeld(gpuTelemetry, cineMb = 0) {
+  return async () => ({
+    gpu_telemetry: gpuTelemetry,
+    cinemaitor_mb: cineMb,
+    other_mb: 0,
+  });
+}
+function install(getHardware, freeVram, getHeld = stubHeld("nvml")) {
   api.getModelsHardware = getHardware;
   api.freeVramUnload = freeVram;
+  api.getModelsVramHeld = getHeld;
 }
 function restore() {
   api.getModelsHardware = origGetHardware;
   api.freeVramUnload = origFreeVram;
+  api.getModelsVramHeld = origGetHeld;
 }
 function hasNote(r) {
   return typeof r.note === "string" && r.note.length > 0;
@@ -240,6 +251,76 @@ describe("VramGuard (demo vramBypass)", () => {
       // The user frees memory and picks the GPU -> the run continues on cuda.
       host.settleVram("cuda");
       assertEquals(await pending, "cuda");
+    } finally {
+      restore();
+    }
+  });
+});
+
+describe("VramGuard (holder attribution, issue #253)", () => {
+  class Base {
+    requestUpdate() {}
+  }
+  class Host extends VramGuard(Base) {}
+
+  it("never reads an unattributable split as 'GPU free of our jobs'", async () => {
+    // Synthetic pin (D-0049 sub-decision 3): a cuda-telemetry report whose
+    // split would satisfy the arithmetic (2 GiB free + 2 GiB "ours" >= the
+    // 4 GiB requirement) must still NOT suppress — on an NVML-dead host the
+    // holder list is unmeasurable, so the deficit cannot be proven to be our
+    // own job. The dialog opens.
+    try {
+      install(
+        async () => stubHardware(16384, 14336), // free 2 GiB, forever
+        async () => ({}),
+        stubHeld("cuda", 2048),
+      );
+      const host = new Host();
+      const pending = host.resolveVramDevice(MODEL);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assertEquals(host._vram.open, true);
+      host.settleVram("cuda");
+      assertEquals(await pending, "cuda");
+    } finally {
+      restore();
+    }
+  });
+
+  it("opens the dialog on an NVML-dead host with a zero split", async () => {
+    // The realistic #253 state: telemetry "cuda" (the numbers come from the
+    // CUDA probe, D-0048), empty holder list — "unmeasurable", never "nothing
+    // holds VRAM".
+    try {
+      install(
+        async () => stubHardware(16384, 14336),
+        async () => ({}),
+        stubHeld("cuda", 0),
+      );
+      const host = new Host();
+      const pending = host.resolveVramDevice(MODEL);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assertEquals(host._vram.open, true);
+      host.settleVram("cuda");
+      assertEquals(await pending, "cuda");
+    } finally {
+      restore();
+    }
+  });
+
+  it("still suppresses the dialog when attribution is measurable and the deficit is ours", async () => {
+    try {
+      install(
+        async () => stubHardware(16384, 14336), // free 2 GiB
+        async () => {
+          throw new Error("must not free when our own job holds the deficit");
+        },
+        stubHeld("nvml", 2048), // 2 GiB free + 2 GiB ours >= 4 GiB requirement
+      );
+      const host = new Host();
+      const pending = host.resolveVramDevice(MODEL);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assertEquals(host._vram.open, false);
+      assertEquals(await pending, null); // queued behind our own job
     } finally {
       restore();
     }
