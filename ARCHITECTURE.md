@@ -423,7 +423,9 @@ server.ts (entry point)
    │   │   dormant) `projects.default_model_preferences_json`, now validated by
    │   │   `normalizeModelPreferences` on POST/PATCH /projects; see docs/model_defaults.md
    │   ├── Hardware detection + requirement warnings (/hardware; 60s cache, ?refresh=1
-   │   │   re-probes live for the pre-generation VRAM re-check)
+   │   │   re-probes live for the pre-generation VRAM re-check; NVML-dead fallback:
+   │   │   procfs/device-node presence + bounded torch CUDA probe, telemetry
+   │   │   nvml|cuda|device — docs/models.md)
    │   ├── HuggingFace catalog: /huggingface/search, /huggingface/:repoId (recursive file
    │   │   listing + README, `main`→`master` branch fallback, entries keyed by `path`),
    │   │   /huggingface/settings (+/test) optional token (stored > env),

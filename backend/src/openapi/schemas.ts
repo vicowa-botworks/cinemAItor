@@ -2653,7 +2653,7 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
         oneOf: [
           {
             type: "object",
-            required: ["vendor", "model"],
+            required: ["vendor", "model", "telemetry"],
             properties: {
               vendor: { type: "string" },
               model: { type: "string" },
@@ -2661,6 +2661,14 @@ const SCHEMAS: Record<string, OpenApiSchema> = {
               vram_used_mb: { type: ["integer", "null"] },
               driver_version: { type: ["string", "null"] },
               cuda_version: { type: ["string", "null"] },
+              // Issue #247: how the GPU was established — "nvml" (nvidia-smi
+              // answered), "cuda" (nvidia-smi dead, the CUDA driver-API probe
+              // supplied the numbers), or "device" (only procfs/device nodes
+              // proved the GPU; VRAM unknown).
+              telemetry: {
+                type: "string",
+                enum: ["nvml", "cuda", "device"],
+              },
             },
           },
           { type: "null" },

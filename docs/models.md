@@ -261,12 +261,31 @@ job instead of always forcing a CPU fallback.
   older drivers, falling back to the `CUDA Version` line of `nvidia-smi -q` on drivers ≥ 590, where
   the field was removed from the queryable set (nvidia-smi fails the _entire_ query when any field
   is invalid, so the core fields must be queried separately). The GPU object is
-  `{ vendor, model, vram_mb, vram_used_mb, driver_version, cuda_version }` with every field null
-  when undetectable — both the models hardware endpoint and the diagnostics hardware report
-  (DIA-001) return this same object, so the UIs must use these exact keys. Detection spawns
+  `{ vendor, model, vram_mb, vram_used_mb, driver_version, cuda_version, telemetry }` with every
+  field null when undetectable — both the models hardware endpoint and the diagnostics hardware
+  report (DIA-001) return this same object, so the UIs must use these exact keys. Detection spawns
   `nvidia-smi`, so results are cached for 60s; `GET /api/v1/models/hardware?refresh=1` bypasses the
   cache and re-probes live (used by the pre-generation VRAM re-check after the user frees up
   memory).
+- **NVML-free fallback** (issue #247): `nvidia-smi` (NVML) and the CUDA driver API are different
+  interfaces — a driver/library version mismatch can kill NVML ("Failed to initialize NVML:
+  Driver/library version mismatch") while CUDA keeps working. When `nvidia-smi` fails, detection
+  establishes GPU presence from the driver's own kernel-module surface — per-GPU entries under
+  `/proc/driver/nvidia/gpus/` and/or `/dev/nvidia*` device nodes (the version file alone does not
+  count: a loaded module with no GPU records is not a GPU) — and then probes the CUDA driver API for
+  the numbers: `torch.cuda.mem_get_info()` through the installed models' venv pythons
+  (`<model dir>/.venv/bin/python`, up to 8, sorted) and `python3` from PATH — 30 s per candidate,
+  first answer with numbers wins. Every path sets `telemetry`:
+  - `"nvml"` — `nvidia-smi` answered (full telemetry);
+  - `"cuda"` — NVML dead, the probe supplied `vram_mb`/`vram_used_mb` (driver version from
+    `/proc/driver/nvidia/version`, CUDA version from torch);
+  - `"device"` — only presence established; `vram_mb`/`vram_used_mb` stay null, and warnings and the
+    copilot summary say "GPU present but nvidia-smi unavailable" instead of "no GPU".
+
+  The probe never throws and does not slow a GPU-less host: it runs only when NVML failed AND
+  presence was established (two directory reads). The pre-generation VRAM guard acts on these
+  numbers through the existing shape. Residual: the vram-unload per-PID holder attribution stays
+  NVML-only (no CUDA-side equivalent) — filed as a follow-up issue.
 - **Requirement warnings**: each enabled model is compared against detected hardware (VRAM / total
   RAM / missing dependencies) and reported by `/api/v1/models/hardware`. A model declaring a 0 MB
   VRAM requirement (e.g. a `local_cli` runner that calls a remote API) needs no GPU and never gets a
