@@ -51,6 +51,9 @@ A demo run is an ordered list of plain objects:
     // submit via the page's REAL handler or the API.
     // work: null | { kind: "none" } | { kind: "asset", asset_id }
     //      | { kind: "jobs", job_ids: string[] } | { kind: "render", render_id }
+    //      | { kind: "blocked", note }  // park the run (issue #246): continue()
+    //        re-runs execute, skip() settles the step as skipped, stop() winds down
+    //      | { kind: "skipped", note? } // settle the step as skipped (no poll)
   async poll(ctx, work) => ({ done, failed?, error?, progress?, note?, result? })
     // required when execute returned a jobs/render work handle.
 }
@@ -63,32 +66,39 @@ the engine knows nothing about specific pages.
 
 **Steps drive the host's own code paths.** `prepare` fills the page's actual form fields and
 `execute` calls the page's actual submit handler, so every validation, enhancement, and API call the
-user would make by hand happens for real. Demo mode bypasses the interactive pre-generation VRAM
-dialog but still resolves the device: before each generation it force-frees the local GPU services
-(ComfyUI / llama) and re-probes, then generates on the GPU when the model fits afterwards or lets
-the runner's live auto-fallback decide otherwise — so an unattended demo never silently drops to the
-CPU without making the room first. It also works best with an LLM configured — auto-enhance runs
-when the page's preferences say so, and degrades silently without one.
+user would make by hand happens for real. It also works best with an LLM configured — auto-enhance
+runs when the page's preferences say so, and degrades silently without one.
+
+**Generations never silently drop to the CPU (issue #246 / #198).** Before each generation the demo
+resolves the device the same way the interactive guard does: it force-frees the local GPU services
+(ComfyUI / llama) and re-probes, and generates on the GPU when the model fits. When it still does
+not fit, the step returns `{ kind: "blocked", note }` and the run **parks** — nothing is queued
+without a decision. A mounted host carrying `VramGuard` presents the #198 choice dialog (free up
+memory → GPU / explicitly approve the CPU path / cancel → the step is skipped); with no one to ask
+(a parked keep-alive run whose page is away, or a host without the guard) the run waits for an
+explicit Continue (which re-runs the decision) or Skip. While a generation runs, the runner's live
+`device=` status is narrated from its `runner.log` events — the evidence of where the work actually
+landed, even when hardware detection cannot see the GPU (issue #247).
 
 ## Engine events
 
 `DemoRun` communicates exclusively through `onEvent({ type, index, ... })`; `demo-runner` renders
 them:
 
-| Event           | When                                                        | Payload                    |
-| --------------- | ----------------------------------------------------------- | -------------------------- |
-| `start`         | the run begins                                              | `{ total, mode }`          |
-| `step-start`    | a step starts preparing                                     | `{ step }`                 |
-| `step-ready`    | prepared — the form is filled; (guided) the run pauses here | `{ step, narration }`      |
-| `step-running`  | executing                                                   | `{ step }`                 |
-| `step-progress` | each poll reports progress                                  | `{ step, progress, note }` |
-| `step-done`     | the step completed                                          | `{ step, result }`         |
-| `step-failed`   | prepare/execute/poll failed — the run stops here            | `{ step, error }`          |
-| `step-skipped`  | the step was skipped                                        | `{ step }`                 |
-| `pause`         | (guided) the run is waiting for Continue                    | `{ step }`                 |
-| `done`          | every step completed                                        | `{ results }`              |
-| `failed`        | the run stopped on a step failure                           | `{ step, error }`          |
-| `stopped`       | the user stopped the run                                    | `{ completed }`            |
+| Event           | When                                                                               | Payload                    |
+| --------------- | ---------------------------------------------------------------------------------- | -------------------------- |
+| `start`         | the run begins                                                                     | `{ total, mode }`          |
+| `step-start`    | a step starts preparing                                                            | `{ step }`                 |
+| `step-ready`    | prepared — the form is filled; (guided) the run pauses here                        | `{ step, narration }`      |
+| `step-running`  | executing                                                                          | `{ step }`                 |
+| `step-progress` | each poll reports progress                                                         | `{ step, progress, note }` |
+| `step-done`     | the step completed                                                                 | `{ step, result }`         |
+| `step-failed`   | prepare/execute/poll failed — the run stops here                                   | `{ step, error }`          |
+| `step-skipped`  | the step was skipped                                                               | `{ step }`                 |
+| `pause`         | (guided — or a blocked-step park, issue #246) the run waits for Continue/Skip/Stop | `{ step }`                 |
+| `done`          | every step completed                                                               | `{ results }`              |
+| `failed`        | the run stopped on a step failure                                                  | `{ step, error }`          |
+| `stopped`       | the user stopped the run                                                           | `{ completed }`            |
 
 Step state is readable at any time via `run.states` — one row per step:
 `{ index, id, title,

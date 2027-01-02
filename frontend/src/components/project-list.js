@@ -3,13 +3,14 @@ import { api } from "../api.js";
 import { DEMO_RESET_EVENT, DEMO_RESET_KEY, DemoHost, stopAllLiveDemoRuns } from "./demo-host.js";
 import { buildMovieDemoSteps } from "./demo-movie.js";
 import { MovieDemoHost } from "./movie-demo-host.js";
+import { VramGuard } from "./vram-guard.js";
 import { clearMovieState } from "./demo-movie-state.js";
 import { resetDemoData } from "./demo-reset.js";
 import "./confirm-dialog.js";
 import "./project-card.js";
 import "./project-form.js";
 
-export class ProjectList extends MovieDemoHost(DemoHost(LitElement)) {
+export class ProjectList extends MovieDemoHost(DemoHost(VramGuard(LitElement))) {
   static styles = css`
     .project-list-container {
       max-width: 1200px;
@@ -310,6 +311,7 @@ export class ProjectList extends MovieDemoHost(DemoHost(LitElement)) {
         </div>
         ${this.demoRunnerPanel}
         ${this.movieDemoRunnerPanel}
+        ${this.vramDialog}
 
         ${this.showCreate
           ? html`

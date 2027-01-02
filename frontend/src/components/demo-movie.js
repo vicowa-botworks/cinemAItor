@@ -21,6 +21,63 @@ import { demoVramDevice } from "./vram-guard.js";
 const TERMINAL_OK = "succeeded";
 const TERMINAL_BAD = new Set(["failed", "cancelled"]);
 
+/**
+ * Resolve the device a demo generation runs on (issue #246 / #198).
+ *
+ * `demoVramDevice` force-frees the local GPU services and re-probes; when the
+ * model still does not fit, the run must NOT silently queue a CPU fallback —
+ * the December demo measured 2–4 h per image on CPU, and three panel previews
+ * died on the 6 h timeout (issue #246). The decision goes to whoever can
+ * ask:
+ *
+ *   - a mounted host carrying the VRAM guard (every movie-demo page composes
+ *     `VramGuard`) presents the #198 choice dialog — free up memory /
+ *     continue on CPU / cancel;
+ *   - otherwise (the host page is away — a parked keep-alive run — or a host
+ *     without the guard) the run parks with the note and waits for an
+ *     explicit continue. Either way nothing is queued without a decision.
+ *
+ * Resolves `{ device, note }` — queue with this device (`null` = the runner's
+ * own live choice) — or `{ blocked: true, note }` to park the run, or
+ * `{ blocked: true, cancelled: true, note }` to skip the step.
+ */
+async function resolveDemoDevice(ctx, model) {
+  const vram = await demoVramDevice(model);
+  if (!vram.blocked) return { device: vram.device, note: vram.note };
+  const host = ctx?.host;
+  // A dialog needs a mounted host to render it: `isConnected` is the element
+  // liveness signal; a mock host in tests simply lacks the property.
+  const canAsk = typeof host?.requestVramChoice === "function" &&
+    host.isConnected !== false;
+  if (canAsk) {
+    const choice = await host.requestVramChoice(model, vram.check);
+    if (choice === "cuda") {
+      return {
+        device: "cuda",
+        note: `${vram.note} You chose to continue on the GPU.`,
+      };
+    }
+    if (choice === "cpu") {
+      return {
+        device: "cpu",
+        note: `${vram.note} You explicitly approved the slow CPU path.`,
+      };
+    }
+    if (choice === "cancel") {
+      return { blocked: true, cancelled: true, note: vram.note };
+    }
+  }
+  return { blocked: true, note: vram.note };
+}
+
+/** Map a blocked device decision to the engine's work contract: a cancel
+ * settles the step as skipped, anything else parks the run (issue #246). */
+function blockedWork(vram) {
+  return vram.cancelled
+    ? { kind: "skipped", note: vram.note }
+    : { kind: "blocked", note: vram.note };
+}
+
 /** Find a project by exact display name (null when absent). */
 async function findProjectByName(api, name) {
   const projects = await api.listProjects();
@@ -42,27 +99,76 @@ async function findAssetBySlug(api, slug, projectId) {
 }
 
 /**
+ * Read a job's events once for the runner's live device status (issue #246):
+ * the local_cli runner forwards `RUNNER_STATUS {json}` lines as `runner.log`
+ * events formatted `device=…, free_vram_gib=…` (backend/src/services/
+ * adapters.ts) — the demo's mid-run evidence of where the generation
+ * actually runs. Cached per job id once observed; a null result is NOT
+ * cached — the line may simply not have been forwarded yet on an early poll.
+ */
+async function runnerDeviceNote(api, jobId, cache) {
+  if (cache.has(jobId)) return cache.get(jobId);
+  let events = null;
+  try {
+    events = typeof api.listJobEvents === "function" ? await api.listJobEvents(jobId) : null;
+  } catch {
+    events = null; // an event-fetch failure must never fail the step
+  }
+  let note = null;
+  if (Array.isArray(events)) {
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const event = events[i];
+      if (
+        event?.event_type !== "runner.log" ||
+        typeof event.message !== "string"
+      ) continue;
+      const device = event.message.match(/(?:^|, )device=([A-Za-z0-9_-]+)/);
+      if (!device) continue;
+      const vram = event.message.match(/free_vram_gib=([0-9.]+)/);
+      const gib = vram ? ` (free VRAM ${vram[1]} GiB)` : "";
+      note = device[1] === "cpu"
+        ? `Runner reports device=cpu${gib} — this generation runs on the ` +
+          `CPU and will be much slower.`
+        : `Runner reports device=${device[1]}${gib}.`;
+      break;
+    }
+  }
+  if (note) cache.set(jobId, note);
+  return note;
+}
+
+/**
  * Poll generation jobs to a terminal status. Returns {failed, error} when any
  * job failed/cancelled, {progress} while any is still running, and {done,
- * result} once all have succeeded.
+ * result} once all have succeeded. `deviceCache` (optional) collects the
+ * runner's live device status into the progress note (issue #246).
  */
-async function pollJobs(api, jobIds) {
+async function pollJobs(api, jobIds, deviceCache) {
   let ok = 0;
   let progressSum = 0;
   let progressN = 0;
+  const deviceNotes = [];
   for (const id of jobIds) {
     const job = await api.getJob(id);
     if (job.status === TERMINAL_OK) {
       ok += 1;
     } else if (TERMINAL_BAD.has(job.status)) {
       return { failed: true, error: job.error_text || `job ${job.status}` };
-    } else if (typeof job.progress === "number") {
-      progressSum += job.progress;
-      progressN += 1;
+    } else {
+      if (typeof job.progress === "number") {
+        progressSum += job.progress;
+        progressN += 1;
+      }
+      const note = deviceCache ? await runnerDeviceNote(api, id, deviceCache) : null;
+      if (note) deviceNotes.push(note);
     }
   }
   if (ok < jobIds.length) {
-    return { progress: progressN ? progressSum / progressN : null };
+    const state = { progress: progressN ? progressSum / progressN : null };
+    if (deviceNotes.length) {
+      state.note = [...new Set(deviceNotes)].join(" · ");
+    }
+    return state;
   }
   return { done: true, result: { job_ids: [...jobIds] } };
 }
@@ -141,9 +247,11 @@ function assetStep(asset, assetsOk, modelId) {
         };
         return { kind: "none", result: s.assets[asset.slug] };
       }
-      const vram = await demoVramDevice(
+      const vram = await resolveDemoDevice(
+        ctx,
         modelId ? await ctx.api.getModel(modelId) : null,
       );
+      if (vram.blocked) return blockedWork(vram);
       const res = await ctx.api.generateAsset({
         kind: asset.kind,
         prompt: asset.prompt,
@@ -164,9 +272,10 @@ function assetStep(asset, assetsOk, modelId) {
       };
     },
     async poll(ctx, work) {
-      const state = await pollJobs(ctx.api, work.job_ids);
+      work._deviceCache ??= new Map();
+      const state = await pollJobs(ctx.api, work.job_ids, work._deviceCache);
       if (work._vramNote) {
-        state.note = work._vramNote;
+        state.note = state.note ? `${work._vramNote} ${state.note}` : work._vramNote;
         delete work._vramNote;
       }
       if (state.failed || !state.done) return state;
@@ -391,9 +500,11 @@ function panelPreviewsStep(film, assetsOk, modelId) {
       if (!assetsOk || toPreview.length === 0) {
         return { kind: "none", skipped: toPreview.length === 0 };
       }
-      const vram = await demoVramDevice(
+      const vram = await resolveDemoDevice(
+        ctx,
         modelId ? await ctx.api.getModel(modelId) : null,
       );
+      if (vram.blocked) return blockedWork(vram);
       const jobIds = [];
       for (const entry of toPreview) {
         const res = await ctx.api.generatePanelPreview(
@@ -406,9 +517,10 @@ function panelPreviewsStep(film, assetsOk, modelId) {
       return { kind: "jobs", job_ids: jobIds, _vramNote: vram.note };
     },
     async poll(ctx, work) {
-      const state = await pollJobs(ctx.api, work.job_ids);
+      work._deviceCache ??= new Map();
+      const state = await pollJobs(ctx.api, work.job_ids, work._deviceCache);
       if (work._vramNote) {
-        state.note = work._vramNote;
+        state.note = state.note ? `${work._vramNote} ${state.note}` : work._vramNote;
         delete work._vramNote;
       }
       if (state.failed) return state;
@@ -553,9 +665,11 @@ function clipStep(index, film, clipsAnyOk, i2vPossible, modelId) {
         };
         return { kind: "none", result: s.clips[index] };
       }
-      const vram = await demoVramDevice(
+      const vram = await resolveDemoDevice(
+        ctx,
         modelId ? await ctx.api.getModel(modelId) : null,
       );
+      if (vram.blocked) return blockedWork(vram);
       const res = await ctx.api.generateScene(entry.scene.id, {
         device: vram.device,
       });
@@ -572,9 +686,10 @@ function clipStep(index, film, clipsAnyOk, i2vPossible, modelId) {
       };
     },
     async poll(ctx, work) {
-      const state = await pollJobs(ctx.api, work.job_ids);
+      work._deviceCache ??= new Map();
+      const state = await pollJobs(ctx.api, work.job_ids, work._deviceCache);
       if (work._vramNote) {
-        state.note = work._vramNote;
+        state.note = state.note ? `${work._vramNote} ${state.note}` : work._vramNote;
         delete work._vramNote;
       }
       if (state.failed || !state.done) return state;
@@ -778,9 +893,11 @@ function scoreStep(film, musicOk, modelId) {
       const s = ctx.scratch;
       if (!musicOk || !s._hasVideo) return { kind: "none", skipped: true };
       if (s._scorePlaced) return { kind: "none", result: s.score };
-      const vram = await demoVramDevice(
+      const vram = await resolveDemoDevice(
+        ctx,
         modelId ? await ctx.api.getModel(modelId) : null,
       );
+      if (vram.blocked) return blockedWork(vram);
       const res = await ctx.api.generateScore(s.timeline.id, {
         prompt: film.music.prompt,
         device: vram.device,
@@ -793,9 +910,10 @@ function scoreStep(film, musicOk, modelId) {
       return { kind: "jobs", job_ids: [res.job.job_id], _vramNote: vram.note };
     },
     async poll(ctx, work) {
-      const state = await pollJobs(ctx.api, work.job_ids);
+      work._deviceCache ??= new Map();
+      const state = await pollJobs(ctx.api, work.job_ids, work._deviceCache);
       if (work._vramNote) {
-        state.note = work._vramNote;
+        state.note = state.note ? `${work._vramNote} ${state.note}` : work._vramNote;
         delete work._vramNote;
       }
       if (state.failed || !state.done) return state;

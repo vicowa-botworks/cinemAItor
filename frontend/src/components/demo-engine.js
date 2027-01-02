@@ -23,6 +23,11 @@
 //       // submit via the page's real handler or the API.
 //       // work: null | { kind: "none" } | { kind: "asset", asset_id }
 //       //      | { kind: "jobs", job_ids: string[] } | { kind: "render", render_id }
+//       //      | { kind: "blocked", note }  // park the run (issue #246): a
+//       //        decision the step needs cannot be made — continue() re-runs
+//       //        execute, skip() settles the step as skipped, stop() winds down
+//       //      | { kind: "skipped", note? } // settle the step as skipped
+//       //        (no poll) — e.g. the user cancelled a decision the step needed
 //     async poll(ctx, work) => { done, failed?, error?, progress?, note?, result? }
 //       // required when execute returned a jobs/render work handle.
 //   }
@@ -99,6 +104,8 @@ export class DemoRun {
     this._finished = false;
     this._failedEntry = null;
     this._results = {};
+    // Settles a blocked-step park (issue #246): null when nothing is parked.
+    this._blockedResolve = null;
   }
 
   /** Step view for UIs: stable shape, no internals. */
@@ -148,6 +155,13 @@ export class DemoRun {
   get paused() {
     return this.mode === "guided" && !this._finished &&
       this.current?.status === DEMO_STEP_STATUS.ready;
+  }
+
+  /** True while a blocked step (issue #246) parks the run waiting for an
+   * explicit continue or skip — a UI that re-adopts the run mid-flight must
+   * show its decision footer, not a silent in-flight spinner. */
+  get awaitingDecision() {
+    return this._blockedResolve !== null;
   }
 
   get results() {
@@ -228,7 +242,9 @@ export class DemoRun {
     }
   }
 
-  /** Execute + poll the prepared step. Resolves "ok" | "failed" | "stopped". */
+  /** Execute + poll the prepared step. Resolves "ok" | "failed" | "stopped"
+   * | "skipped". A blocked work result (issue #246) parks this call until an
+   * explicit continue/skip/stop settles it — the park never auto-resumes. */
   async _execute(entry) {
     entry.status = DEMO_STEP_STATUS.running;
     this._emit("step-running", { step: this._meta(entry) });
@@ -238,6 +254,44 @@ export class DemoRun {
     } catch (err) {
       this._failStep(entry, errText(err));
       return "failed";
+    }
+    // A blocked step: the decision it needs (a device, freed memory, a
+    // cancellation) cannot be made by the engine alone. Narrate the note,
+    // pause, and wait — continue() re-runs execute (the retry), skip()
+    // settles the step as skipped, stop() settles the run.
+    while (work?.kind === "blocked") {
+      if (this._stopped) return "stopped";
+      entry.note = String(work.note ?? "");
+      this._emit("step-progress", {
+        step: this._meta(entry),
+        progress: null,
+        note: entry.note || null,
+      });
+      this._emit("pause", { step: this._meta(entry) });
+      const settle = await new Promise((resolve) => {
+        this._blockedResolve = resolve;
+      });
+      this._blockedResolve = null;
+      if (this._stopped) return "stopped";
+      if (settle === "skip") {
+        entry.status = DEMO_STEP_STATUS.skipped;
+        this._emit("step-skipped", { step: this._meta(entry) });
+        return "skipped";
+      }
+      try {
+        work = await entry.step.execute?.(this.ctx);
+      } catch (err) {
+        this._failStep(entry, errText(err));
+        return "failed";
+      }
+    }
+    // A step that settles itself as skipped (e.g. the user cancelled a
+    // decision the step needed): no poll, the run moves on.
+    if (work?.kind === "skipped") {
+      if (work.note) entry.note = String(work.note);
+      entry.status = DEMO_STEP_STATUS.skipped;
+      this._emit("step-skipped", { step: this._meta(entry) });
+      return "skipped";
     }
     if (!work || work.kind === "none" || work.kind === "asset") {
       const result = work ?? { kind: "none" };
@@ -304,8 +358,16 @@ export class DemoRun {
     }
   }
 
-  /** Guided mode: run the prepared (ready) step, then pause at the next one. */
+  /** Guided mode: run the prepared (ready) step, then pause at the next one.
+   * While a blocked step parks the run (issue #246), continuing settles the
+   * park: the step's execute re-runs. */
   async continue() {
+    if (this._blockedResolve) {
+      const settle = this._blockedResolve;
+      this._blockedResolve = null;
+      settle("continue");
+      return;
+    }
     const entry = this.current;
     if (
       this._stopped || this.mode !== "guided" || !entry ||
@@ -326,8 +388,16 @@ export class DemoRun {
     }
   }
 
-  /** Skip the prepared step (no execute). auto: only meaningful during the dwell. */
+  /** Skip the prepared step (no execute). auto: only meaningful during the
+   * dwell. While a blocked step parks the run (issue #246), skipping settles
+   * the park: the step is skipped, the run moves on. */
   async skip() {
+    if (this._blockedResolve) {
+      const settle = this._blockedResolve;
+      this._blockedResolve = null;
+      settle("skip");
+      return;
+    }
     const entry = this.current;
     if (!entry || entry.status !== DEMO_STEP_STATUS.ready) return;
     entry.status = DEMO_STEP_STATUS.skipped;
@@ -346,10 +416,16 @@ export class DemoRun {
     }
   }
 
-  /** Stop the run. A running poll loop notices on its next iteration. */
+  /** Stop the run. A running poll loop notices on its next iteration; a
+   * blocked-step park (issue #246) wakes on the stop and winds down. */
   stop() {
     if (this._finished) return;
     this._stopped = true;
+    if (this._blockedResolve) {
+      const settle = this._blockedResolve;
+      this._blockedResolve = null;
+      settle("stop");
+    }
     // If nothing is mid-poll (paused, dwelling, between steps), settle now so
     // callers always observe a terminal state.
     if (!this.current || this.current.status !== DEMO_STEP_STATUS.running) {

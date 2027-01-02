@@ -3,6 +3,7 @@ import { api } from "../api.js";
 import { jobEvents } from "../job-events.js";
 import { DemoHost } from "./demo-host.js";
 import { MovieDemoHost } from "./movie-demo-host.js";
+import { VramGuard } from "./vram-guard.js";
 import { buildAssetDemoSteps } from "./demo-assets.js";
 
 const FILTER_TYPES = [
@@ -20,7 +21,7 @@ const FILTER_TYPES = [
 
 const TERMINAL_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
 
-export class AssetList extends MovieDemoHost(DemoHost(LitElement)) {
+export class AssetList extends MovieDemoHost(DemoHost(VramGuard(LitElement))) {
   static styles = css`
     .asset-list {
       display: flex;
@@ -308,6 +309,7 @@ export class AssetList extends MovieDemoHost(DemoHost(LitElement)) {
         </div>
         ${this.demoRunnerPanel}
         ${this.movieDemoRunnerPanel}
+        ${this.vramDialog}
 
         ${this.panel === "generate"
           ? html`

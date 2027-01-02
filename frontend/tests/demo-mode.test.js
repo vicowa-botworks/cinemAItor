@@ -752,6 +752,179 @@ describe("DemoRun", () => {
     assertEquals(run.states[0].progress, 100);
   });
 
+  // ---- blocked-step parks (issue #246) --------------------------------------
+
+  it("parks on a blocked work result and continue() re-runs the step (auto)", async () => {
+    const events = [];
+    let calls = 0;
+    const run = new DemoRun({
+      steps: [
+        makeStep({
+          id: "gen",
+          title: "Generate",
+          execute: async () => {
+            calls += 1;
+            return calls === 1
+              ? { kind: "blocked", note: "Not enough free VRAM" }
+              : { kind: "jobs", job_ids: ["j1"] };
+          },
+          poll: async () => ({ done: true, progress: 100 }),
+        }),
+      ],
+      mode: "auto",
+      dwellMs: 0,
+      pollMs: 0,
+      sleep: nowait,
+      onEvent: (e) => events.push(e),
+    });
+
+    const started = run.start();
+    for (let i = 0; i < 20 && !run.awaitingDecision; i += 1) await tick();
+    assert(run.awaitingDecision, "the run parks on the blocked step");
+    assertEquals(calls, 1);
+    assertEquals(run.finished, false);
+    // The park narrates the step's note, then pauses.
+    const parkNote = events.find((e) => e.type === "step-progress");
+    assert(parkNote && parkNote.note === "Not enough free VRAM");
+    assert(
+      events.some((e) => e.type === "pause"),
+      "the park pauses the run for an explicit continue/skip/stop",
+    );
+
+    run.continue(); // settles the park -> execute re-runs and succeeds
+    await started;
+    assertEquals(calls, 2);
+    assertEquals(run.awaitingDecision, false);
+    assertEquals(run.finished, true);
+    assertEquals(run.states[0].status, "done");
+  });
+
+  it("skip() settles a parked step as skipped and the run moves on", async () => {
+    const executed = [];
+    const run = new DemoRun({
+      steps: [
+        makeStep({
+          id: "gen",
+          execute: async () => ({ kind: "blocked", note: "n" }),
+        }),
+        makeStep({
+          id: "next",
+          execute: async () => {
+            executed.push("next");
+            return { kind: "none" };
+          },
+        }),
+      ],
+      mode: "auto",
+      dwellMs: 0,
+      pollMs: 0,
+      sleep: nowait,
+    });
+
+    const started = run.start();
+    for (let i = 0; i < 20 && !run.awaitingDecision; i += 1) await tick();
+    assert(run.awaitingDecision);
+    run.skip();
+    await started;
+    assertEquals(executed, ["next"]);
+    assertEquals(run.states.map((s) => s.status), ["skipped", "done"]);
+    assertEquals(run.finished, true);
+  });
+
+  it("stop() winds down a parked run", async () => {
+    const run = new DemoRun({
+      steps: [
+        makeStep({
+          id: "gen",
+          execute: async () => ({ kind: "blocked", note: "n" }),
+        }),
+        makeStep({ id: "after", execute: async () => ({ kind: "none" }) }),
+      ],
+      mode: "auto",
+      dwellMs: 0,
+      pollMs: 0,
+      sleep: nowait,
+    });
+
+    const started = run.start();
+    for (let i = 0; i < 20 && !run.awaitingDecision; i += 1) await tick();
+    run.stop();
+    await started;
+    assertEquals(run.finished, true);
+    assertEquals(run.stopped, true);
+    assertEquals(
+      run.states[0].status,
+      "running",
+      "the interrupted step keeps its running state (same as a stopped poll)",
+    );
+    assertEquals(run.states[1].status, "pending");
+  });
+
+  it("a skipped work result settles the step without polling", async () => {
+    let polls = 0;
+    const events = [];
+    const run = new DemoRun({
+      steps: [
+        makeStep({
+          id: "gen",
+          execute: async () => ({
+            kind: "skipped",
+            note: "cancelled at the VRAM dialog",
+          }),
+          poll: async () => {
+            polls += 1;
+            return { done: true };
+          },
+        }),
+        makeStep({ id: "after", execute: async () => ({ kind: "none" }) }),
+      ],
+      mode: "auto",
+      dwellMs: 0,
+      pollMs: 0,
+      sleep: nowait,
+      onEvent: (e) => events.push(e.type),
+    });
+
+    await run.start();
+    assertEquals(polls, 0, "a skipped step never polls");
+    assertEquals(run.states.map((s) => s.status), ["skipped", "done"]);
+    assertEquals(run.states[0].note, "cancelled at the VRAM dialog");
+    assert(events.includes("step-skipped"));
+  });
+
+  it("guided: a blocked execute parks the run; continue() retries it", async () => {
+    let calls = 0;
+    const run = new DemoRun({
+      steps: [
+        makeStep({
+          id: "gen",
+          execute: async () => {
+            calls += 1;
+            return calls === 1 ? { kind: "blocked", note: "n" } : { kind: "asset", asset_id: "a1" };
+          },
+        }),
+      ],
+      mode: "guided",
+      dwellMs: 0,
+      pollMs: 0,
+      sleep: nowait,
+    });
+
+    await run.start(); // prepares step 1 and pauses
+    assertEquals(run.states[0].status, "ready");
+    run.continue(); // starts the execute -> parks on the blocked result
+    for (let i = 0; i < 20 && !run.awaitingDecision; i += 1) await tick();
+    assert(run.awaitingDecision);
+    assertEquals(calls, 1);
+    assertEquals(run.states[0].status, "running");
+
+    run.continue(); // settles the park -> execute re-runs and succeeds
+    for (let i = 0; i < 20 && !run.finished; i += 1) await tick();
+    assertEquals(calls, 2);
+    assertEquals(run.states[0].status, "done");
+    assertEquals(run.finished, true);
+  });
+
   it("continue() is a no-op when nothing is paused", async () => {
     const executed = [];
     const run = new DemoRun({

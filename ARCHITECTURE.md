@@ -196,7 +196,10 @@ app-root (main router)
    │   │   device=cpu, or "free up VRAM" + a refresh button re-probes live and auto-starts on the
    │   │   GPU once enough VRAM is free. Shared across every interactive generation path —
   │   │   asset generate/edit, storyboard panel preview, scene/batch, audio, and timeline score —
-   │   │   via the vram-guard mixin + pure helpers in asset-generation.js. When VRAM auto-unload
+   │   │   via the vram-guard mixin + pure helpers in asset-generation.js; the movie demo's
+   │   │   generation steps reach it too — a blocked step (a model that still won't fit after
+   │   │   freeing) parks the run and asks through `requestVramChoice` when the host can show the
+   │   │   dialog, never queueing a silent CPU fallback (issue #246). When VRAM auto-unload
    │   │   is enabled, the guard first frees the detected local services (ComfyUI / llama — see
    │   │   the Model routes) and re-probes, starting on the GPU when the model then fits, before
    │   │   showing the dialog)
