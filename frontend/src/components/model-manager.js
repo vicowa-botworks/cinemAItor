@@ -22,6 +22,7 @@ import {
   invalidateModelDefaults,
   loadModelDefaults,
 } from "../model-defaults.js";
+import { vramHoldersMeasurable } from "./asset-generation.js";
 import "./confirm-dialog.js";
 
 const TASK_TYPES = [
@@ -2986,6 +2987,15 @@ export class ModelManager extends LitElement {
                   ${services.map((s) => this._renderVramService(s))}
                 </div>
               `
+              : this.vramServices && !vramHoldersMeasurable(this.vramServices)
+              ? html`
+                <div class="empty">
+                  GPU service detection needs nvidia-smi (NVML) and it is
+                  unavailable on this host — the GPU was detected without it,
+                  but running GPU services cannot be identified, so auto-unload
+                  has no targets to free here (issue #253).
+                </div>
+              `
               : html`
                 <div class="empty">
                   No local GPU services detected (ComfyUI / llama router) —
@@ -3041,6 +3051,9 @@ export class ModelManager extends LitElement {
     const holders = (report.holders ?? []).filter((h) => (h.vram_mb ?? 0) > 0);
     if (!gpu?.model && holders.length === 0) return null;
     const freeMb = Math.max(0, Math.round((gpu?.total_mb ?? 0) - (gpu?.used_mb ?? 0)));
+    // Issue #253 / D-0049: an empty holder list on an NVML-dead host means
+    // "unmeasurable", not "none" — attribution needs nvidia-smi.
+    const measurable = vramHoldersMeasurable(report);
     return html`
       <div class="vram-svc">
         ${gpu?.model
@@ -3063,7 +3076,9 @@ export class ModelManager extends LitElement {
                   `,
               )
               .join("")
-            : "none"}
+            : measurable
+            ? "none"
+            : "unmeasurable (nvidia-smi unavailable)"}
         </p>
       </div>
     `;

@@ -805,17 +805,26 @@ export const openApiOps: Record<string, OperationMeta> = {
     description: "Lists the local ComfyUI / llama-server (router) instances found via " +
       "`nvidia-smi` + `/proc/<pid>/cmdline`, with each one's endpoint and VRAM use. Remote " +
       "endpoints never appear (they are not local processes). `?refresh=1` bypasses the " +
-      "cache. Empty `services` means no local GPU service is running.",
+      "cache. Detection needs NVML (`nvidia-smi`): an empty `services`/`holders` on a host " +
+      "whose `gpu_telemetry` is `cuda` or `device` means attribution is unavailable, not " +
+      "that nothing holds VRAM (issue #253, D-0049).",
     adminOnly: true,
     responses: {
       200: {
         description: "Detected services",
         schema: {
           type: "object",
-          required: ["platform", "services"],
+          required: ["platform", "gpu_telemetry", "services"],
           properties: {
             platform: { type: "string", nullable: true },
             gpu: { type: "object", nullable: true },
+            // Mirrors HardwareInfo's gpu.telemetry (D-0048); null = no GPU.
+            // Holder/service attribution is measurable only for "nvml".
+            gpu_telemetry: {
+              type: "string",
+              nullable: true,
+              enum: ["nvml", "cuda", "device"],
+            },
             services: {
               type: "array",
               items: {
@@ -828,6 +837,20 @@ export const openApiOps: Record<string, OperationMeta> = {
                   loaded_models: { type: "array", items: { type: "string" } },
                   router: { type: "object", nullable: true },
                   unloadable: { type: "boolean" },
+                },
+              },
+            },
+            holders: {
+              type: "array",
+              description: "GPU PIDs that are neither ComfyUI nor llama, grouped by " +
+                "ownership (empty when attribution is unavailable — see gpu_telemetry).",
+              items: {
+                type: "object",
+                required: ["kind", "pids", "vram_mb"],
+                properties: {
+                  kind: { type: "string", enum: ["cinemaitor", "other"] },
+                  pids: { type: "array", items: { type: "integer" } },
+                  vram_mb: { type: "integer" },
                 },
               },
             },
@@ -845,16 +868,31 @@ export const openApiOps: Record<string, OperationMeta> = {
       "`cinemaitor_mb` — VRAM held by this backend's own in-flight local_cli generation jobs — " +
       "and `other_mb` — VRAM held by unrelated processes. Lets the frontend suppress the " +
       "out-of-VRAM dialog when the deficit is our own queued/running job (which will free the " +
-      "VRAM and run the new job) rather than a foreign process the runner cannot reclaim.",
+      "VRAM and run the new job) rather than a foreign process the runner cannot reclaim. " +
+      "`gpu_telemetry` mirrors the hardware probe's telemetry (D-0048): a zero split on a " +
+      "`cuda`/`device` host means attribution is unavailable, not that the GPU is free of " +
+      "our jobs (issue #253, D-0049).",
     responses: {
       200: {
         description: "VRAM holder split",
         schema: {
           type: "object",
-          required: ["platform", "gpu", "cinemaitor_mb", "other_mb", "detected_at"],
+          required: [
+            "platform",
+            "gpu",
+            "gpu_telemetry",
+            "cinemaitor_mb",
+            "other_mb",
+            "detected_at",
+          ],
           properties: {
             platform: { type: "string", nullable: true },
             gpu: { type: "object", nullable: true },
+            gpu_telemetry: {
+              type: "string",
+              nullable: true,
+              enum: ["nvml", "cuda", "device"],
+            },
             cinemaitor_mb: { type: "integer" },
             other_mb: { type: "integer" },
             detected_at: { type: "string" },
